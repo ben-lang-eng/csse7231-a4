@@ -1,0 +1,28 @@
+# Define the compiler.
+CC = gcc
+
+# Define the cflags for compilation.
+CFLAGS = -Wall -Wextra -pedantic -std=gnu99 -pthread
+
+# Define additional flags for debugging purposes.
+DEBUG = -g
+
+# Set the default target to compile.
+.DEFAULT_GOAL := uqchessclient 
+
+# Specify which targets do not generate output files.
+.PHONY: debug clean
+
+# The debug target will update compile flags then compile uqchessclient. 
+debug: cflags += $(DEBUG)
+debug: uqchessclient 
+
+# Define uqchessclient as the target and list the dependencies.
+uqchessclient: uqchessclient.c 
+
+# The recipe for uqchessclient.
+	$(CC) $(CFLAGS) $^ -o $@
+
+# Define clean.
+clean:
+	rm -f uqchessclient *.o 

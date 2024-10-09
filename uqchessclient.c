@@ -2,7 +2,7 @@
 #include <stdlib.h>
 
 // Global constants
-const int const statusSuccess = 0;
+const int statusSuccess = 0;
 
 int main(int argc, char** argv)
 {
