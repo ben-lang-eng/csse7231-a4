@@ -14,7 +14,7 @@ DEBUG = -g
 .PHONY: debug clean
 
 # The debug target will update compile flags then compile uqchessclient. 
-debug: cflags += $(DEBUG)
+debug: CFLAGS += $(DEBUG)
 debug: uqchessclient 
 
 # Define uqchessclient as the target and list the dependencies.
