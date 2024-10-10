@@ -11,7 +11,8 @@ const int statusInvalidCmdArgs = 5;
 const int statusPortCheckFail = 18;
 const int statusUnexpectedSysCall = 99;
 // stdout messages.
-
+const char* const welcomeMessage
+        = "Welcome to UQChessClient - written by REDACTED\n";
 // stderror messages.
 const char* const invalidCmdArgsError
         = "Usage: uqchessclient port [--versus machine|human]"
@@ -269,6 +270,10 @@ int main(int argc, char** argv)
 
     // Create a socket and connect to the server on the specified port.
     int fdSocket = check_client_port(cmdArgs);
+
+    // Print welcome message. Flush stdout.
+    printf(welcomeMessage);
+    fflush(stdout);
 
     // Get user input, check if it is valid.
 
