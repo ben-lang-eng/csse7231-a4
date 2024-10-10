@@ -2,17 +2,22 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdbool.h>
+#include <netdb.h>
+#include <unistd.h>
 
 // Exit codes.
 const int statusSuccess = 0;
 const int statusInvalidCmdArgs = 5;
-
+const int statusPortCheckFail = 18;
+const int statusUnexpectedSysCall = 99;
 // stdout messages.
 
 // stderror messages.
 const char* const invalidCmdArgsError
         = "Usage: uqchessclient port [--versus machine|human]"
           " [--col black|white]\n";
+const char* const portCheckError
+        = "uqchessclient: can't connect to port \"%s\"\n";
 
 // Command line arguments.
 const char* const versusArg = "--versus";
@@ -29,6 +34,9 @@ const int maxPossibleCmdArgs = 6;
 const int firstCmdArgIndex = 1;
 const int firstOptionalIndex = 2;
 const int secondOptionalIndex = 4;
+
+// Port checking global constants.
+const char* const localhost = "localhost";
 
 // Other global constants.
 const int strMatch = 0;
@@ -59,6 +67,21 @@ void exit_invalid_cmd_arg(void)
     exit(statusInvalidCmdArgs);
 }
 
+/* exit_port_check_fail()
+ * ----------------------
+ * Prints the error message when uqchess client is unable to create a socket
+ * and connect to the server on the specified port of localhost. Exits with
+ * status 18.
+ *
+ * cmdArgs: A pointer to a struct containing information pertaining
+ *          to the command line arguments given.
+ */
+void exit_port_check_fail(CommandArgs cmdArgs)
+{
+    fprintf(stderr, portCheckError, cmdArgs.port);
+    exit(statusPortCheckFail);
+}
+
 /* check_has_following_arg()
  * ------------------------------
  * Checks if the command line argument being checked has an argument after it.
@@ -78,7 +101,7 @@ void check_has_following_arg(int currentArgIndex, int argc)
 
 /* check_optional_args()
  * ---------------------
- * Checks if the optional arguments --versus or --out are given, and that 
+ * Checks if the optional arguments --versus or --out are given, and that
  * they are followed by a valid option value. Updates the CommandArgs struct
  * if valid, exits otherwise.
  *
@@ -194,6 +217,42 @@ void handle_cmd_args(CommandArgs* cmdArgs, int argc, char** argv)
     }
 }
 
+int check_client_port(CommandArgs cmdArgs)
+{
+    // Create initial address info struct and clear it. Set relevant protocols.
+    struct addrinfo* ai = 0;
+    struct addrinfo hints;
+    memset(&hints, 0, sizeof(struct addrinfo));
+    hints.ai_family = AF_INET; // Use IPv4 protocol.
+    hints.ai_socktype = SOCK_STREAM; // Reliable byte stream connection.
+    int err;
+
+    // Update addrinfo struct for given port.
+    if ((err = getaddrinfo(localhost, cmdArgs.port, &hints, &ai))) {
+        // Updating addrinfo struct failed.
+        freeaddrinfo(ai);
+        exit_port_check_fail(cmdArgs);
+    }
+
+    // Create socket.
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) {
+        // Creating the socket file descriptor failed.
+        freeaddrinfo(ai);
+        exit(statusUnexpectedSysCall);
+    }
+
+    // Connect the socket.
+    if (connect(fd, ai->ai_addr, sizeof(struct sockaddr))) {
+        // Connection failed.
+        freeaddrinfo(ai);
+        exit_port_check_fail(cmdArgs);
+    }
+
+    freeaddrinfo(ai);
+    return fd; // Return the file descriptor of the socket.
+}
+
 /* main()
  * ------
  * Executes the uqchessclient program.
@@ -208,6 +267,11 @@ int main(int argc, char** argv)
     memset(&cmdArgs, 0, sizeof(CommandArgs));
     handle_cmd_args(&cmdArgs, argc, argv);
 
+    // Create a socket and connect to the server on the specified port.
+    int fdSocket = check_client_port(cmdArgs);
+
     // Get user input, check if it is valid.
+
+    close(fdSocket);
     exit(statusSuccess);
 }
