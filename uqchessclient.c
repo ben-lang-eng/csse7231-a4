@@ -20,7 +20,8 @@ const char* const invalidCmdArgsError
           " [--col black|white]\n";
 const char* const portCheckError
         = "uqchessclient: can't connect to port \"%s\"\n";
-
+const char* const invalidCommandError 
+    = "Try again - command is not valid\n";
 // Command line arguments.
 const char* const versusArg = "--versus";
 const char* const colourArg = "--col";
@@ -39,6 +40,16 @@ const int secondOptionalIndex = 4;
 
 // Port checking global constants.
 const char* const localhost = "localhost";
+
+// User input checking global constants.
+const char* const newgameInput = "newgame";
+const char* const printInput = "print";
+const char* const hintInput = "hint";
+const char* const possibleInput = "possible";
+const char* const moveInput = "move"; 
+const int lenMoveInput = 4;
+const char* const resignInput = "resign";
+const char* const quitInput = "quit";
 
 // Other global constants.
 const int strMatch = 0;
@@ -219,6 +230,17 @@ void handle_cmd_args(CommandArgs* cmdArgs, int argc, char** argv)
     }
 }
 
+/* check_client_port()
+ * -------------------
+ * Attempts to create a socket and connect the socket to the port
+ * specified by the user in the command line argument. Exits if unable
+ * to create the socket of connect to the port.
+ *
+ * cmdArgs: A pointer to a struct containing information pertaining
+ *          to the command line arguments given.
+ *
+ * Returns: A file descriptor of the created socket.
+ */
 int check_client_port(CommandArgs cmdArgs)
 {
     // Create initial address info struct and clear it. Set relevant protocols.
@@ -255,7 +277,45 @@ int check_client_port(CommandArgs cmdArgs)
     return fd; // Return the file descriptor of the socket.
 }
 
+/* handle_user_input()
+ * -------------------
+ * Reads user input from stdin. Checks if the input is a valid command. 
+ * Prints an error message if an invalid command is given.
+ *
+ * fdSocket: A file descriptor to the socket that is connected to 
+ *           the port specified in the command line arguments.
+ */
+void handle_user_input(int fdSocket)
+{
+    while(true) {
+        char* userInput = read_line(stdin);
+        if (userInput == NULL) {
+            fclose(stdin);
+            break;
+        }
 
+        if (strcmp(userInput, newgameInput) == strMatch) {
+
+        } else if (strcmp(userInput, printInput) == strMatch) {
+
+        } else if (strcmp(userInput, hintInput) == strMatch) {
+
+        } else if (strcmp(userInput, possibleInput) == strMatch) {
+
+        } else if (strncmp(userInput, moveInput,lenMoveInput) == strMatch) {
+
+        } else if (strcmp(userInput, resignInput) == strMatch) {
+
+        } else if (strcmp(userInput, quitInput) == strMatch) {
+        
+        } else {
+            fprintf(stderr, invalidCommandError);
+        }
+
+        free(userInput);
+    }
+
+}
 
 /* main()
  * ------
@@ -279,8 +339,10 @@ int main(int argc, char** argv)
     fflush(stdout);
 
     // Get user input, check if it is valid.
+    handle_user_input(fdSocket); 
     char* userInput = read_line(stdin);
     printf(userInput);
+
 
     close(fdSocket);
     exit(statusSuccess);
