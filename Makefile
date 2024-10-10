@@ -18,10 +18,16 @@ debug: CFLAGS += $(DEBUG)
 debug: uqchessclient 
 
 # Define uqchessclient as the target and list the dependencies.
-uqchessclient: uqchessclient.c 
+uqchessclient: uqchessclient.c readline.o
 
 # The recipe for uqchessclient.
 	$(CC) $(CFLAGS) $^ -o $@
+
+# Define readline.o as the target and list the dependencies.
+readline.o: readline.c readline.h
+
+# The recipe for readline.o
+	$(CC) $(CFLAGS) -c readline.c 
 
 # Define clean.
 clean:

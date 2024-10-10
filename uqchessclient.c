@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <netdb.h>
 #include <unistd.h>
+#include "readline.h"
 
 // Exit codes.
 const int statusSuccess = 0;
@@ -254,6 +255,8 @@ int check_client_port(CommandArgs cmdArgs)
     return fd; // Return the file descriptor of the socket.
 }
 
+
+
 /* main()
  * ------
  * Executes the uqchessclient program.
@@ -276,6 +279,8 @@ int main(int argc, char** argv)
     fflush(stdout);
 
     // Get user input, check if it is valid.
+    char* userInput = read_line(stdin);
+    printf(userInput);
 
     close(fdSocket);
     exit(statusSuccess);
