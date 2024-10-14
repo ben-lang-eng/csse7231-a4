@@ -332,6 +332,25 @@ void send_to_server(ThreadArgs threadInfo, char* message)
     fclose(fpSocket);
 }
 
+/* copy_send_const_msg()
+ * ---------------------
+ * Copies the given constant string and then sends the copied string to the
+ * server.
+ *
+ * threadInfo: A struct containing information for a thread.
+ *             Contains the command line arguments given, the game state,
+ *             the file descriptor of the socket to the connected port
+ *             and a lock.
+ * outMessage: A global constant string to be sent to the server (e.g. "board",
+ *             "newgame", etc.).
+ */
+void copy_send_const_msg(ThreadArgs threadInfo, const char* const outMessage)
+{
+    char message[strlen(outMessage) + 1];
+    strcpy(message, outMessage);
+    send_to_server(threadInfo, message);
+}
+
 /* handle_newgame_command()
  * ------------------------
  * Prepares a "start" message to send to the server whenever the "newgame"
@@ -344,9 +363,12 @@ void send_to_server(ThreadArgs threadInfo, char* message)
  */
 void handle_newgame_command(ThreadArgs threadInfo)
 {
-    char message[strlen(startOutMsg) + 1];
+    threadInfo.statusGame.isStarted = true;
+    copy_send_const_msg(threadInfo, startOutMsg);
+
+    /*char message[strlen(startOutMsg) + 1];
     strcpy(message, startOutMsg);
-    send_to_server(threadInfo, message);
+    send_to_server(threadInfo, message);*/
 }
 
 /* handle_print_command()
@@ -366,9 +388,11 @@ void handle_print_command(ThreadArgs threadInfo)
     if (!threadInfo.statusGame.isStarted) {
         fprintf(stderr, notInProgressError);
     } else {
+        copy_send_const_msg(threadInfo, boardOutMsg);
+        /*
         char message[strlen(boardOutMsg) + 1];
         strcpy(message, boardOutMsg);
-        send_to_server(threadInfo, message);
+        send_to_server(threadInfo, message);*/
     }
 }
 
@@ -415,7 +439,7 @@ void handle_user_input(ThreadArgs threadInfo)
 
 /* build_thread_data()
  * -------------------
- * Initialises a ThreadArgs struct. 
+ * Initialises a ThreadArgs struct.
  *
  * Returns: A struct containing information for a thread.
  *          Contains the command line arguments given, the game state,
