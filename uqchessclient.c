@@ -4,8 +4,8 @@
 #include <stdbool.h>
 #include <netdb.h>
 #include <unistd.h>
+#include <pthread.h>
 #include "readline.h"
-
 // Exit codes.
 const int statusSuccess = 0;
 const int statusInvalidCmdArgs = 5;
@@ -20,8 +20,10 @@ const char* const invalidCmdArgsError
           " [--col black|white]\n";
 const char* const portCheckError
         = "uqchessclient: can't connect to port \"%s\"\n";
-const char* const invalidCommandError 
-    = "Try again - command is not valid\n";
+const char* const invalidCommandError = "Try again - command is not valid\n";
+const char* const notInProgressError
+        = "Invalid command - game is not in progress\n";
+
 // Command line arguments.
 const char* const versusArg = "--versus";
 const char* const colourArg = "--col";
@@ -46,10 +48,19 @@ const char* const newgameInput = "newgame";
 const char* const printInput = "print";
 const char* const hintInput = "hint";
 const char* const possibleInput = "possible";
-const char* const moveInput = "move"; 
+const char* const moveInput = "move";
 const int lenMoveInput = 4;
 const char* const resignInput = "resign";
 const char* const quitInput = "quit";
+
+// Messages to be sent to the server.
+// Check if a trailing newline is required.
+const char* const startOutMsg = "start\n"; // User input of "newgame".
+const char* const boardOutMsg = "board\n"; // User input of "print".
+const char* const hintBestOutMsg = "hint best\n"; // User input of "hint".
+const char* const hintAllOutMsg = "hint all\n"; // User input of "possible".
+const char* const resignOutMsg = "resign\n"; // User input of "resign".
+const char* const moveOutMsg = "move\n"; // User input of "move".
 
 // Other global constants.
 const int strMatch = 0;
@@ -64,6 +75,24 @@ typedef struct CommandArgs {
     bool isWhite; // True if the player colour is white.
     bool isBlack; // True if the player colour is black.
 } CommandArgs;
+
+// Contains information pertaining to the game state.
+typedef struct GameState {
+    bool isStarted;
+    bool isPlayerTurn;
+} GameState;
+
+// Contains information that each thread needs to access.
+typedef struct ThreadArgs {
+    struct GameState statusGame;
+    struct CommandArgs cmdArgs;
+    int fdSocket;
+    // REF: Learned about a pthread_mutex and associated functions here:
+    // REF: https://man7.org/linux/man-pages/man3/pthread_mutex_lock.3p.html
+    // REF: https://www.geeksforgeeks.org
+    // REF: /mutex-lock-for-linux-thread-synchronization/
+    pthread_mutex_t lock;
+} ThreadArgs;
 
 // Exit functions.
 /* exit_invalid_cmd_arg()
@@ -277,44 +306,135 @@ int check_client_port(CommandArgs cmdArgs)
     return fd; // Return the file descriptor of the socket.
 }
 
+/* send_to_server()
+ * ----------------
+ * Sends the given message to the server at the port address specified in the
+ * command line arguments.
+ *
+ * threadInfo: A struct containing information for a thread.
+ *             Contains the command line arguments given, the game state,
+ *             the file descriptor of the socket to the connected port
+ *             and a lock.
+ * message: The message to send to the server.
+ */
+void send_to_server(ThreadArgs threadInfo, char* message)
+{
+    // REF: Learned how to close a file pointer but retain the use of a file
+    // REF: descriptor at:
+    // REF: https://stackoverflow.com/questions/1603916/close-a-
+    // REF: file-pointer-without-closing-the-underlying-file-descriptor
+    int fdSocketCopy = dup(threadInfo.fdSocket);
+    FILE* fpSocket = fdopen(fdSocketCopy, "w");
+    if (fpSocket == NULL) {
+        exit(statusUnexpectedSysCall);
+    }
+    fprintf(fpSocket, message);
+    fclose(fpSocket);
+}
+
+/* handle_newgame_command()
+ * ------------------------
+ * Prepares a "start" message to send to the server whenever the "newgame"
+ * command is entered into stdin.
+ *
+ * threadInfo: A struct containing information for a thread.
+ *             Contains the command line arguments given, the game state,
+ *             the file descriptor of the socket to the connected port
+ *             and a lock.
+ */
+void handle_newgame_command(ThreadArgs threadInfo)
+{
+    char message[strlen(startOutMsg) + 1];
+    strcpy(message, startOutMsg);
+    send_to_server(threadInfo, message);
+}
+
+/* handle_print_command()
+ * ----------------------
+ * Handles the case when "print" has been entered into stdin. Prints an error
+ * if the game hasn't been started, sends a "board" message to the server
+ * otherwise.
+ *
+ * threadInfo: A struct containing information for a thread.
+ *             Contains the command line arguments given, the game state,
+ *             the file descriptor of the socket to the connected port
+ *             and a lock.
+ */
+void handle_print_command(ThreadArgs threadInfo)
+{
+    // Check if the game has been started, if not, print error and return.
+    if (!threadInfo.statusGame.isStarted) {
+        fprintf(stderr, notInProgressError);
+    } else {
+        char message[strlen(boardOutMsg) + 1];
+        strcpy(message, boardOutMsg);
+        send_to_server(threadInfo, message);
+    }
+}
+
 /* handle_user_input()
  * -------------------
- * Reads user input from stdin. Checks if the input is a valid command. 
+ * Reads user input from stdin. Checks if the input is a valid command.
  * Prints an error message if an invalid command is given.
  *
- * fdSocket: A file descriptor to the socket that is connected to 
+ * fdSocket: A file descriptor to the socket that is connected to
  *           the port specified in the command line arguments.
  */
-void handle_user_input(int fdSocket)
+void handle_user_input(ThreadArgs threadInfo)
 {
-    while(true) {
+    while (true) {
         char* userInput = read_line(stdin);
         if (userInput == NULL) {
+            // Quit command?
             fclose(stdin);
             break;
         }
 
         if (strcmp(userInput, newgameInput) == strMatch) {
-
+            threadInfo.statusGame.isStarted = true;
+            handle_newgame_command(threadInfo);
         } else if (strcmp(userInput, printInput) == strMatch) {
-
+            handle_print_command(threadInfo);
         } else if (strcmp(userInput, hintInput) == strMatch) {
 
         } else if (strcmp(userInput, possibleInput) == strMatch) {
 
-        } else if (strncmp(userInput, moveInput,lenMoveInput) == strMatch) {
+        } else if (strncmp(userInput, moveInput, lenMoveInput) == strMatch) {
 
         } else if (strcmp(userInput, resignInput) == strMatch) {
 
         } else if (strcmp(userInput, quitInput) == strMatch) {
-        
+            free(userInput); // Free all heap memory before exiting.
+            exit(statusSuccess);
         } else {
             fprintf(stderr, invalidCommandError);
         }
 
         free(userInput);
     }
+}
 
+/* build_thread_data()
+ * -------------------
+ * Initialises a ThreadArgs struct. 
+ *
+ * Returns: A struct containing information for a thread.
+ *          Contains the command line arguments given, the game state,
+ *          the file descriptor of the socket to the connected port
+ *          and a lock.
+ */
+struct ThreadArgs build_thread_data(
+        GameState gameInfo, CommandArgs cmdArgs, int fdSocket)
+{
+    struct ThreadArgs threadInfo = {0};
+    threadInfo.statusGame = gameInfo;
+    threadInfo.cmdArgs = cmdArgs;
+    threadInfo.fdSocket = fdSocket;
+    // Learned how to initialise a mutex at the link below:
+    // REF: https://www.geeksforgeeks.org
+    // REF: /mutex-lock-for-linux-thread-synchronization/
+    pthread_mutex_init(&threadInfo.lock, NULL);
+    return threadInfo;
 }
 
 /* main()
@@ -327,22 +447,24 @@ void handle_user_input(int fdSocket)
 int main(int argc, char** argv)
 {
     // Check the command line arguments, save to a struct if valid.
-    struct CommandArgs cmdArgs;
-    memset(&cmdArgs, 0, sizeof(CommandArgs));
+    // REF: Learned about initialising a struct to zero.
+    // REF: https://stackoverflow.com/questions/1998752
+    // REF: /memset-or-value-initialization-to-zero-out-a-struct
+    struct CommandArgs cmdArgs = {0};
     handle_cmd_args(&cmdArgs, argc, argv);
 
     // Create a socket and connect to the server on the specified port.
     int fdSocket = check_client_port(cmdArgs);
-
+    struct GameState gameInfo = {0};
     // Print welcome message. Flush stdout.
     printf(welcomeMessage);
     fflush(stdout);
 
+    // Initialise ThreadArgs struct, so both threads can access this data.
+    struct ThreadArgs threadInfo
+            = build_thread_data(gameInfo, cmdArgs, fdSocket);
     // Get user input, check if it is valid.
-    handle_user_input(fdSocket); 
-    char* userInput = read_line(stdin);
-    printf(userInput);
-
+    handle_user_input(threadInfo);
 
     close(fdSocket);
     exit(statusSuccess);

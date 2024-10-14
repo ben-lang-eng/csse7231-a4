@@ -4,7 +4,7 @@
 #include <stdio.h>
 
 // Read a line from a stream.
-// 
+//
 // Returns a malloc'd string of characters from the provided stream
 // lines are all characters before the next EOF or '\n'
 // EOF terminated empty strings are not returned.
