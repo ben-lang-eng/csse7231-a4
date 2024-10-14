@@ -18,7 +18,7 @@ char* read_line(FILE* stream)
 
     while (1) {
         next = fgetc(stream);
-        if (next == EOF && numRead == 0) {
+        if (next == EOF) {
             free(buffer);
             return NULL;
         }
@@ -26,7 +26,7 @@ char* read_line(FILE* stream)
             bufferSize *= 2;
             buffer = realloc(buffer, sizeof(char) * bufferSize);
         }
-        if (next == '\n' || next == EOF) {
+        if (next == '\n') {
             buffer[numRead] = '\0';
             break;
         }

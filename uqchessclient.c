@@ -386,8 +386,7 @@ void handle_user_input(ThreadArgs threadInfo)
         char* userInput = read_line(stdin);
         if (userInput == NULL) {
             // Quit command?
-            fclose(stdin);
-            break;
+            exit(statusSuccess);
         }
 
         if (strcmp(userInput, newgameInput) == strMatch) {
