@@ -52,27 +52,32 @@ const char* const hintInput = "hint";
 const char* const possibleInput = "possible";
 const char* const moveInput = "move ";
 const int lenMoveInput = 4;
+const int minLenMoveCoord = 4;
+const int maxLenMoveCoord = 5;
 const char* const resignInput = "resign";
 const char* const quitInput = "quit";
 
 // Messages to be sent to the server.
-// Check if a trailing newline is required.
 const char* const startOutMsg = "start "; // User input of "newgame".
 const char* const eitherOutMsg = "either";
 const char* const boardOutMsg = "board"; // User input of "print".
 const char* const hintBestOutMsg = "hint best"; // User input of "hint".
 const char* const hintAllOutMsg = "hint all"; // User input of "possible".
 const char* const resignOutMsg = "resign"; // User input of "resign".
-const char* const newLine = "\n";
-const char* const space = " ";
-
 const char* const columnLetters = "abcdefgh"; // Chess board column letters.
 const char* const rowNumbers = "12345678"; // Chess board row numbers.
 const char* const promotables = "qrbn"; // Queen, Rook, Bishop, Knight.
 
+// Expected messages from the server.
+const char* const startedInMsg = "started ";
+const int lenStartedInMsg = 8;
+
 // Other global constants.
+const char* const newLine = "\n";
+const char* const space = " ";
 const int strMatch = 0;
 const int maxBufferSize = 80;
+const int evenFactor = 2;
 
 // Contains information for valid command line arguments.
 typedef struct CommandArgs {
@@ -321,10 +326,8 @@ int check_client_port(CommandArgs cmdArgs)
  * Sends the given message to the server at the port address specified in the
  * command line arguments.
  *
- * threadInfo: A struct containing information for a thread.
- *             Contains the command line arguments given, the game state,
- *             the file descriptor of the socket to the connected port
- *             and a lock.
+ * fdSocket: A file descriptor to the socket that is connected to the port
+ *           specified in the command line arguments.
  * message: The message to send to the server.
  */
 void send_to_server(int fdSocket, char* message)
@@ -347,10 +350,8 @@ void send_to_server(int fdSocket, char* message)
  * Copies the given constant string and then sends the copied string to the
  * server.
  *
- * threadInfo: A struct containing information for a thread.
- *             Contains the command line arguments given, the game state,
- *             the file descriptor of the socket to the connected port
- *             and a lock.
+ * fdSocket: A file descriptor to the socket that is connected to
+ *           the port specified in the command line arguments.
  * outMessage: A global constant string to be sent to the server (e.g. "board",
  *             "newgame", etc.).
  */
@@ -391,7 +392,7 @@ void handle_newgame_command(ThreadArgs threadInfo)
     } else {
         strcat(message, eitherOutMsg);
     }
-    strcat(message, newLine);
+
     send_to_server(threadInfo.fdSocket, message);
 }
 
@@ -405,6 +406,7 @@ void handle_newgame_command(ThreadArgs threadInfo)
  *             Contains the command line arguments given, the game state,
  *             the file descriptor of the socket to the connected port
  *             and a lock.
+ * message: A global constant string e.g "board" to send to the server.
  */
 void handle_print_or_resign_command(
         ThreadArgs threadInfo, const char* const message)
@@ -417,10 +419,16 @@ void handle_print_or_resign_command(
     }
 }
 
-/*
+/* handle_hint_or_possible_command()
+ * ---------------------------------
+ * Sends the specified message to the server if the game is in progress and
+ * it is the user's turn, prints the respective error otherwise.
  *
- *
- *
+ * threadInfo: A struct containing information for a thread.
+ *             Contains the command line arguments given, the game state,
+ *             the file descriptor of the socket to the connected port
+ *             and a lock.
+ * message: A global constant string e.g "hint best" to send to the server.
  */
 void handle_hint_or_possible_command(
         ThreadArgs threadInfo, const char* const message)
@@ -434,11 +442,12 @@ void handle_hint_or_possible_command(
     }
 }
 
-/*
+/* is_valid_promotion()
+ * --------------------
+ * Checks if the given character is a promotion character "qrbn", representing
+ * Queen, Rook, Bishop, Knight.
  *
- *
- *
- *
+ * promotion: The character (usually taken from a move command) to be checked.
  */
 bool is_valid_promotion(char promotion)
 {
@@ -451,11 +460,11 @@ bool is_valid_promotion(char promotion)
     return false;
 }
 
-/*
+/* is_valid_row()
+ * --------------
+ * Checks if the given character is a row character in the range 1 to 8.
  *
- *
- *
- *
+ * row: The character (usually taken from a move command) to be checked.
  */
 bool is_valid_row(char row)
 {
@@ -468,11 +477,11 @@ bool is_valid_row(char row)
     return false;
 }
 
-/*
+/* is_valid_column()
+ * -----------------
+ * Checks if the given character is a column character in between a to h.
  *
- *
- *
- *
+ * column: The character (usually taken from a move command) to be checked.
  */
 bool is_valid_column(char column)
 {
@@ -485,69 +494,77 @@ bool is_valid_column(char column)
     return false;
 }
 
-/*
+/* handle_move_command()
+ * ---------------------
+ * Checks if a move command is valid. Sends the corresponding to the server,
+ * prints the appropriate error message otherwise.
  *
- *
- *
+ * threadInfo: A struct containing information for a thread.
+ *             Contains the command line arguments given, the game state,
+ *             the file descriptor of the socket to the connected port
+ *             and a lock.
+ * userInput: User input from stdin.
  */
 void handle_move_command(ThreadArgs threadInfo, char* userInput)
 {
     // "move_" has already been checked to be at the start of the user input.
     userInput += strlen(moveInput); // Move array pointer along.
+
+    // Check if the remaining part of the user input is 4 or 5 chars long.
     int lenMoveCoord = strlen(userInput);
-    if ((lenMoveCoord != 4) && (lenMoveCoord != 5)) {
+    if ((lenMoveCoord != minLenMoveCoord)
+            && (lenMoveCoord != maxLenMoveCoord)) {
         fprintf(stderr, invalidCommandError);
         return;
     }
 
-    // Check first move char is.
-    if (!is_valid_column(*userInput)) {
-        fprintf(stderr, invalidCommandError);
-        return;
-    }
-    userInput++;
+    for (int i = 0; i < lenMoveCoord; i++) {
 
-    if (!is_valid_row(*userInput)) {
-        fprintf(stderr, invalidCommandError);
-        return;
-    }
-    userInput++;
+        // If i is odd, check if it is a column in the range "abcdefgh".
+        if (i % evenFactor) { // i is odd.
+            if (!is_valid_column(*userInput)) {
+                fprintf(stderr, invalidCommandError);
+                return;
+            }
+        } else { // i is even, check if it is a row in "12345678".
+            if (!is_valid_row(*userInput)) {
+                fprintf(stderr, invalidCommandError);
+                return;
+            }
+        }
 
-    if (!is_valid_column(*userInput)) {
-        fprintf(stderr, invalidCommandError);
-        return;
+        userInput++; // Move the string pointer along by 1.
     }
-    userInput++;
 
-    if (!is_valid_row(*userInput)) {
-        fprintf(stderr, invalidCommandError);
-        return;
-    }
-    userInput++;
-
-    if (lenMoveCoord == 5) {
+    // If a promotion was part of the move command, check if it is promotable.
+    if (lenMoveCoord == maxLenMoveCoord) {
         if (!is_valid_promotion(*userInput)) {
             fprintf(stderr, invalidCommandError);
             return;
         }
-        userInput++;
+
+        userInput++; // Move the string pointer along by 1.
     }
-    
+
+    // Move string pointer back to the start of the string.
     userInput -= (strlen(moveInput) + lenMoveCoord);
+    // This is a valid message, send it to the server.
     send_to_server(threadInfo.fdSocket, userInput);
 }
 
 /* handle_user_input()
  * -------------------
- * Reads user input from stdin. Checks if the input is a valid command.
+ * A start routine for userInputThread. Reads user input from stdin.
+ * Checks if the input is a valid command.
  * Prints an error message if an invalid command is given.
  *
- * fdSocket: A file descriptor to the socket that is connected to
- *           the port specified in the command line arguments.
+ * arg: Contains a ThreadArgs struct pointer. ThreadArgs is a struct containing
+ *      the command line arguments given, the game state, the file descriptor
+ *      of the socket to the connected port and a lock.
  */
 void* handle_user_input(void* arg)
 {
-    ThreadArgs* threadInfo = (ThreadArgs*) arg;
+    ThreadArgs* threadInfo = (ThreadArgs*)arg;
     while (true) {
         char* userInput = read_line(stdin);
         if (userInput == NULL) {
@@ -557,7 +574,6 @@ void* handle_user_input(void* arg)
 
         if (strcmp(userInput, newgameInput) == strMatch) {
             // Needs to be removed from this thread once server thread is made.
-            threadInfo->statusGame.isStarted = true;
             handle_newgame_command(*threadInfo);
         } else if (strcmp(userInput, printInput) == strMatch) {
             handle_print_or_resign_command(*threadInfo, boardOutMsg);
@@ -579,6 +595,56 @@ void* handle_user_input(void* arg)
         free(userInput);
     }
 
+    return NULL;
+}
+
+/* start_game()
+ * ------------
+ * Updates the game state to show that a game is in progress.
+ *
+ * threadInfo: A struct containing information for a thread.
+ *             Contains the command line arguments given, the game state,
+ *             the file descriptor of the socket to the connected port
+ *             and a lock.
+ */
+void start_game(ThreadArgs* threadInfo)
+{
+    pthread_mutex_lock(&threadInfo->lock);
+    threadInfo->statusGame.isStarted = true;
+    pthread_mutex_unlock(&threadInfo->lock);
+}
+
+/* handle_server()
+ * ---------------
+ * The start routing for serverThread. Reads messages returned from the
+ * server and prints the required subset to stout and update the game state
+ * as applicable.
+ *
+ * arg: Contains a ThreadArgs struct pointer. ThreadArgs is a struct containing
+ *      the command line arguments given, the game state, the file descriptor
+ *      of the socket to the connected port and a lock.
+ */
+void* handle_server(void* arg)
+{
+    ThreadArgs* threadInfo = (ThreadArgs*)arg;
+
+    // Consider if fdSocket needs to be dupped.
+    FILE* fpSocket = fdopen(threadInfo->fdSocket, "r");
+
+    while (true) {
+        char* response = read_line(fpSocket);
+        if (response == NULL) {
+            break;
+        }
+        printf("%s\n", response);
+        if (strncmp(response, startedInMsg, lenStartedInMsg) == strMatch) {
+            start_game(threadInfo);
+            printf("The game has been started!\n");
+        }
+        free(response);
+    }
+
+    fclose(fpSocket);
     return NULL;
 }
 
@@ -630,11 +696,13 @@ int main(int argc, char** argv)
     struct ThreadArgs threadInfo = {0};
     build_thread_data(&threadInfo, gameInfo, cmdArgs, fdSocket);
     // Get user input, check if it is valid.
-    
+
     pthread_t userInputThread;
     pthread_create(&userInputThread, NULL, handle_user_input, &threadInfo);
+    pthread_t serverThread;
+    pthread_create(&serverThread, NULL, handle_server, &threadInfo);
     pthread_join(userInputThread, NULL);
-
+    pthread_join(serverThread, NULL);
     close(fdSocket);
     exit(statusSuccess);
 }
