@@ -59,6 +59,7 @@ const char* const quitInput = "quit";
 
 // Messages to be sent to the server.
 const char* const startOutMsg = "start "; // User input of "newgame".
+const char* const computerOutMsg = "computer";
 const char* const eitherOutMsg = "either";
 const char* const boardOutMsg = "board"; // User input of "print".
 const char* const hintBestOutMsg = "hint best"; // User input of "hint".
@@ -71,6 +72,11 @@ const char* const promotables = "qrbn"; // Queen, Rook, Bishop, Knight.
 // Expected messages from the server.
 const char* const startedInMsg = "started ";
 const int lenStartedInMsg = 8;
+const char* const okInMsg = "ok";
+const char* const movedInMsg = "moved ";
+const int lenMovedInMsg = 6;
+const char* const startboardInMsg = "startboard";
+const char* const endboardInMsg = "endboard";
 
 // Other global constants.
 const char* const newLine = "\n";
@@ -378,7 +384,7 @@ void handle_newgame_command(ThreadArgs threadInfo)
     strcpy(message, startOutMsg);
 
     if (threadInfo.cmdArgs.versusMachine) {
-        strcat(message, machineArg);
+        strcat(message, computerOutMsg);
         strcat(message, space);
     } else if (threadInfo.cmdArgs.versusHuman) {
         strcat(message, humanArg);
@@ -519,7 +525,6 @@ void handle_move_command(ThreadArgs threadInfo, char* userInput)
     }
 
     for (int i = 0; i < lenMoveCoord; i++) {
-
         // If i is odd, check if it is a column in the range "abcdefgh".
         if (i % evenFactor) { // i is odd.
             if (!is_valid_column(*userInput)) {
@@ -609,8 +614,43 @@ void* handle_user_input(void* arg)
  */
 void start_game(ThreadArgs* threadInfo)
 {
+    // Learned how to lock and unlock a mutex at the link below:
+    // REF: https://www.geeksforgeeks.org
+    // REF: /mutex-lock-for-linux-thread-synchronization/
     pthread_mutex_lock(&threadInfo->lock);
     threadInfo->statusGame.isStarted = true;
+    pthread_mutex_unlock(&threadInfo->lock);
+}
+
+/* player_turn_on()
+ * ----------------
+ * Updates the game state to show that it is the player's turn.
+ *
+ * threadInfo: A struct containing information for a thread.
+ *             Contains the command line arguments given, the game state,
+ *             the file descriptor of the socket to the connected port
+ *             and a lock.
+ */
+void player_turn_on(ThreadArgs* threadInfo)
+{
+    pthread_mutex_lock(&threadInfo->lock);
+    threadInfo->statusGame.isPlayerTurn = true;
+    pthread_mutex_unlock(&threadInfo->lock);
+}
+
+/* player_turn_off()
+ * -----------------
+ * Updates the game state to show that it is NOT the player's turn.
+ *
+ * threadInfo: A struct containing information for a thread.
+ *             Contains the command line arguments given, the game state,
+ *             the file descriptor of the socket to the connected port
+ *             and a lock.
+ */
+void player_turn_off(ThreadArgs* threadInfo)
+{
+    pthread_mutex_lock(&threadInfo->lock);
+    threadInfo->statusGame.isPlayerTurn = false;
     pthread_mutex_unlock(&threadInfo->lock);
 }
 
@@ -627,7 +667,6 @@ void start_game(ThreadArgs* threadInfo)
 void* handle_server(void* arg)
 {
     ThreadArgs* threadInfo = (ThreadArgs*)arg;
-
     // Consider if fdSocket needs to be dupped.
     FILE* fpSocket = fdopen(threadInfo->fdSocket, "r");
 
@@ -636,12 +675,20 @@ void* handle_server(void* arg)
         if (response == NULL) {
             break;
         }
+        if ((strcmp(response, startboardInMsg) == strMatch)
+                || ((strcmp(response, endboardInMsg) == strMatch))) {
+            continue;
+        }
         printf("%s\n", response);
         if (strncmp(response, startedInMsg, lenStartedInMsg) == strMatch) {
             start_game(threadInfo);
-            printf("The game has been started!\n");
+        } else if (strcmp(response, okInMsg) == strMatch) {
+            player_turn_off(threadInfo);
+        } else if (strncmp(response, movedInMsg, lenMovedInMsg) == strMatch) {
+            player_turn_on(threadInfo);
         }
         free(response);
+        fflush(fpSocket);
     }
 
     fclose(fpSocket);
@@ -688,6 +735,7 @@ int main(int argc, char** argv)
     // Create a socket and connect to the server on the specified port.
     int fdSocket = check_client_port(cmdArgs);
     struct GameState gameInfo = {0};
+    // Send startup message to server.
     // Print welcome message. Flush stdout.
     printf(welcomeMessage);
     fflush(stdout);
@@ -695,8 +743,7 @@ int main(int argc, char** argv)
     // Initialise ThreadArgs struct, so both threads can access this data.
     struct ThreadArgs threadInfo = {0};
     build_thread_data(&threadInfo, gameInfo, cmdArgs, fdSocket);
-    // Get user input, check if it is valid.
-
+    handle_newgame_command(threadInfo);
     pthread_t userInputThread;
     pthread_create(&userInputThread, NULL, handle_user_input, &threadInfo);
     pthread_t serverThread;
