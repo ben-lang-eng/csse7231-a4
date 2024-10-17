@@ -351,6 +351,7 @@ void send_to_server(int fdSocket, char* message)
         exit(statusUnexpectedSysCall);
     }
     fprintf(fpSocket, "%s\n", message);
+    fflush(fpSocket);
     fclose(fpSocket);
 }
 
@@ -516,6 +517,7 @@ bool is_valid_column(char column)
  */
 void handle_move_command(ThreadArgs threadInfo, char* userInput)
 {
+
     // "move_" has already been checked to be at the start of the user input.
     userInput += strlen(moveInput); // Move array pointer along.
 
@@ -527,9 +529,9 @@ void handle_move_command(ThreadArgs threadInfo, char* userInput)
         return;
     }
 
-    for (int i = 0; i < lenMoveCoord; i++) {
+    for (int i = 0; i < minLenMoveCoord; i++) {
         // If i is odd, check if it is a column in the range "abcdefgh".
-        if (i % evenFactor) { // i is odd.
+        if (i % evenFactor == 0) { // i is even.
             if (!is_valid_column(*userInput)) {
                 fprintf(stderr, invalidCommandError);
                 return;
@@ -540,7 +542,6 @@ void handle_move_command(ThreadArgs threadInfo, char* userInput)
                 return;
             }
         }
-
         userInput++; // Move the string pointer along by 1.
     }
 
@@ -550,8 +551,12 @@ void handle_move_command(ThreadArgs threadInfo, char* userInput)
             fprintf(stderr, invalidCommandError);
             return;
         }
-
         userInput++; // Move the string pointer along by 1.
+    }
+
+    if (!threadInfo.statusGame.isPlayerTurn) {
+        fprintf(stderr, notYourTurnError);
+        return;
     }
 
     // Move string pointer back to the start of the string.
@@ -659,12 +664,12 @@ void player_turn_off(ThreadArgs* threadInfo)
 
 /* handle_started_msg()
  * --------------------
- * Updates the player turn and the game started status when a "started black" 
+ * Updates the player turn and the game started status when a "started black"
  * or "started white" message is received from the server.
  *
  * threadInfo: A struct containing information for a thread.
  *             Contains the command line arguments given, the game state,
- * response: The message received from the server. This is assumed to conform 
+ * response: The message received from the server. This is assumed to conform
  *           to the specified protocol.
  */
 void handle_started_msg(ThreadArgs* threadInfo, char* response)
@@ -774,6 +779,7 @@ int main(int argc, char** argv)
     struct ThreadArgs threadInfo = {0};
     build_thread_data(&threadInfo, gameInfo, cmdArgs, fdSocket);
     handle_newgame_command(threadInfo);
+
     pthread_t userInputThread;
     pthread_create(&userInputThread, NULL, handle_user_input, &threadInfo);
     pthread_t serverThread;
