@@ -18,6 +18,9 @@ debug: CFLAGS += $(DEBUG)
 debug: uqchessclient uqchessserver 
 
 # The all target will contain both uqchessclient and uqchessserver.
+# REF: Learned how to compile multiple executables here:
+# REF: https://stackoverflow.com/questions/2514903/what-does-all-stand-
+# REF: for-in-a-makefile
 all: uqchessclient uqchessserver
 
 # Define uqchessclient as the target and list the dependencies.

@@ -8,6 +8,7 @@
 #include "readline.h"
 // Exit codes.
 const int statusSuccess = 0;
+const int statusServerClosed = 3;
 const int statusInvalidCmdArgs = 5;
 const int statusPortCheckFail = 18;
 const int statusUnexpectedSysCall = 99;
@@ -15,6 +16,8 @@ const int statusUnexpectedSysCall = 99;
 const char* const welcomeMessage
         = "Welcome to UQChessClient - written by REDACTED\n";
 // stderror messages.
+const char* const serverClosedError
+        = "uqchessclient: server connection closed\n";
 const char* const invalidCmdArgsError
         = "Usage: uqchessclient port [--versus machine|human]"
           " [--col black|white]\n";
@@ -441,7 +444,7 @@ void handle_hint_or_possible_command(
 {
     if (!threadInfo.statusGame.isStarted) {
         fprintf(stderr, notInProgressError);
-    } else if (!threadInfo.statusGame.isStarted) {
+    } else if (!threadInfo.statusGame.isPlayerTurn) {
         fprintf(stderr, notYourTurnError);
     } else {
         copy_send_const_msg(threadInfo.fdSocket, message);
@@ -654,6 +657,32 @@ void player_turn_off(ThreadArgs* threadInfo)
     pthread_mutex_unlock(&threadInfo->lock);
 }
 
+/* handle_started_msg()
+ * --------------------
+ * Updates the player turn and the game started status when a "started black" 
+ * or "started white" message is received from the server.
+ *
+ * threadInfo: A struct containing information for a thread.
+ *             Contains the command line arguments given, the game state,
+ * response: The message received from the server. This is assumed to conform 
+ *           to the specified protocol.
+ */
+void handle_started_msg(ThreadArgs* threadInfo, char* response)
+{
+    response += lenStartedInMsg; // Move buffer pointer along.
+    // It is assumed that the server only sends correct messages e.g. "black"
+    // or "white".
+    pthread_mutex_lock(&threadInfo->lock);
+    if (strcmp(response, blackArg) == strMatch) {
+        threadInfo->statusGame.isPlayerTurn = false;
+    } else if (strcmp(response, whiteArg) == strMatch) {
+        threadInfo->statusGame.isPlayerTurn = true;
+    } // Anything else is an invalid message, but this error is not reported.
+
+    pthread_mutex_unlock(&threadInfo->lock);
+    start_game(threadInfo);
+}
+
 /* handle_server()
  * ---------------
  * The start routing for serverThread. Reads messages returned from the
@@ -673,22 +702,23 @@ void* handle_server(void* arg)
     while (true) {
         char* response = read_line(fpSocket);
         if (response == NULL) {
-            break;
+            fprintf(stderr, serverClosedError);
+            exit(statusServerClosed);
         }
         if ((strcmp(response, startboardInMsg) == strMatch)
                 || ((strcmp(response, endboardInMsg) == strMatch))) {
             continue;
         }
         printf("%s\n", response);
+        fflush(stdout);
         if (strncmp(response, startedInMsg, lenStartedInMsg) == strMatch) {
-            start_game(threadInfo);
+            handle_started_msg(threadInfo, response);
         } else if (strcmp(response, okInMsg) == strMatch) {
             player_turn_off(threadInfo);
         } else if (strncmp(response, movedInMsg, lenMovedInMsg) == strMatch) {
             player_turn_on(threadInfo);
         }
         free(response);
-        fflush(fpSocket);
     }
 
     fclose(fpSocket);
