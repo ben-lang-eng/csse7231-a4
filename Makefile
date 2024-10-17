@@ -45,3 +45,4 @@ readline.o: readline.c readline.h
 clean:
 	rm -f uqchessclient *.o 
 	rm -f uqchessserver *.o
+	rm -f readline *.o
