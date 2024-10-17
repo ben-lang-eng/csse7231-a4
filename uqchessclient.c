@@ -119,6 +119,22 @@ typedef struct ThreadArgs {
 } ThreadArgs;
 
 // Exit functions.
+
+/* exit_server_closed()
+ * --------------------
+ * Closes the socket file stream, prints the error message for a closed server
+ * and exits with status 3.
+ *
+ * fpSocket: A file stream to the socket that is connected to
+ *           the port specified in the command line arguments.
+ */
+void exit_server_closed(FILE* fpSocket)
+{
+    fclose(fpSocket);
+    fprintf(stderr, serverClosedError);
+    exit(statusServerClosed);
+}
+
 /* exit_invalid_cmd_arg()
  * ----------------------
  * Prints the error message for an invalid command line argument to standard
@@ -707,8 +723,10 @@ void* handle_server(void* arg)
     while (true) {
         char* response = read_line(fpSocket);
         if (response == NULL) {
+            exit_server_closed(fpSocket);
+            /*fclose(fpSocket);
             fprintf(stderr, serverClosedError);
-            exit(statusServerClosed);
+            exit(statusServerClosed);*/
         }
         if ((strcmp(response, startboardInMsg) == strMatch)
                 || ((strcmp(response, endboardInMsg) == strMatch))) {
