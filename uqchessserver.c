@@ -3,14 +3,20 @@
 #include <string.h>
 #include <stdbool.h>
 #include <ctype.h>
+#include <netdb.h>
+#include <unistd.h>
+#include <pthread.h>
 
 // Exit codes.
 const int statusSuccess = 0;
+const int statusPortCheckFail = 8;
 const int statusInvalidCmdArgs = 16;
 
 // stdout messages.
 
 // stderr messages.
+const char* const portCheckError
+        = "uqchessserver: unable to listen on port \"%s\"\n";
 const char* const invalidCmdArgsError
         = "./uqchessserver [--listenOn portnumber] [--max num]\n";
 
@@ -41,6 +47,19 @@ typedef struct CommandArgs {
 } CommandArgs;
 
 // Exit functions.
+
+/* exit_port_check_fail()
+ * ----------------------
+ * Prints the error message when uqchessserver is unable to listen on
+ * the given port. Exits with status 8.
+ *
+ */
+void exit_port_check_fail(CommandArgs cmdArgs)
+{
+    fprintf(stderr, portCheckError, cmdArgs.port);
+    exit(statusPortCheckFail);
+}
+
 /* exit_invalid_cmd_args()
  * -----------------------
  * Prints the error message for an invalid command line to standard error and
@@ -158,7 +177,7 @@ void check_max_clients_args(
 /* handle_cmd_args()
  * -----------------
  * Checks that the provided command line arguments are valid. Updates the
- * cmdArgs struct pointer if valid, exits otherwise.
+ * CommandArgs struct if valid, exits otherwise.
  *
  * cmdArgs: A pointer to a struct containing information pertaining to the
  *          command line arguments given.
@@ -185,13 +204,60 @@ void handle_cmd_args(CommandArgs* cmdArgs, int argc, char** argv)
             exit_invalid_cmd_args();
         }
     }
+}
 
+/* check_server_port()
+ * -------------------
+ * Attempts to create a socket and connect the socket to the port specified
+ * by the user in the command line arguments. Exits if unable to create the
+ * socket or connect to the port.
+ *
+ * cmdArgs: A struct containing information pertaining to the command line
+ *          arguments given.
+ *
+ * Returns: A file descriptor of the created socket.
+ */
+int check_server_port(CommandArgs cmdArgs)
+{
+    char* listenToPort = (char*)portZero;
     // Check if port is zero or absent. If absent, assign ephemeral port.
-    if (!cmdArgs->listenOnGiven) {
-        char tempPort[numCharsPortZero];
-        strcpy(tempPort, portZero);
-        cmdArgs->port = tempPort;
+    if (cmdArgs.listenOnGiven) {
+        listenToPort = cmdArgs.port;
     }
+
+    struct addrinfo* ai = 0;
+    struct addrinfo hints;
+    memset(&hints, 0, sizeof(struct addrinfo));
+    hints.ai_family = AF_INET; // IPv4
+    hints.ai_socktype = SOCK_STREAM;
+    hints.ai_flags = AI_PASSIVE;
+    int err;
+
+    if ((err = getaddrinfo(NULL, listenToPort, &hints, &ai))) {
+        freeaddrinfo(ai);
+        exit_port_check_fail(cmdArgs);
+    }
+
+    // create a socket and bind it to ain address/port
+    int serv = socket(AF_INET, SOCK_STREAM, 0); // 0 == default stream protocol
+    if (bind(serv, ai->ai_addr, sizeof(struct sockaddr))) {
+        freeaddrinfo(ai);
+        exit_port_check_fail(cmdArgs);
+    }
+
+    struct sockaddr_in ad;
+    memset(&ad, 0, sizeof(struct sockaddr_in));
+    socklen_t len = sizeof(struct sockaddr_in);
+    if (getsockname(serv, (struct sockaddr*)&ad, &len)) {
+        freeaddrinfo(ai);
+        exit_port_check_fail(cmdArgs);
+    }
+    // Check if this print statement stays.
+    printf("%u\n", ntohs(ad.sin_port));
+
+    int fdConnect = accept(serv, 0, 0);
+    freeaddrinfo(ai);
+    return fdConnect;
 }
 
 /* main()
@@ -207,5 +273,7 @@ int main(int argc, char** argv)
     struct CommandArgs cmdArgs = {0};
     handle_cmd_args(&cmdArgs, argc, argv);
 
+    // int fdSocket = check_server_port(cmdArgs);
+    //  struct EngineData engineInfo = start_stockfish_engine();
     exit(statusSuccess);
 }
