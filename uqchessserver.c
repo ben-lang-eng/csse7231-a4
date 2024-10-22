@@ -6,11 +6,18 @@
 #include <netdb.h>
 #include <unistd.h>
 #include <pthread.h>
+#include <signal.h>
+#include <sys/wait.h>
+#include "readline.h"
 
 // Exit codes.
 const int statusSuccess = 0;
+const int statusEngineStartFail = 6;
+const int statusEngineUnexpectedFail = 7;
 const int statusPortCheckFail = 8;
 const int statusInvalidCmdArgs = 16;
+const int statusChildStartFail = 98;
+const int unexpectedSysCall = 99;
 
 // stdout messages.
 
@@ -19,6 +26,10 @@ const char* const portCheckError
         = "uqchessserver: unable to listen on port \"%s\"\n";
 const char* const invalidCmdArgsError
         = "./uqchessserver [--listenOn portnumber] [--max num]\n";
+const char* const engineStartError
+        = "uqchessserver: unable to start communication with chess engine\n";
+const char* const engineUnexpectedFailError
+        = "uqchessserver: chess engine exited unexpectedly\n";
 
 // Command line arguments.
 const char* const listenOnArg = "--listenOn";
@@ -33,9 +44,27 @@ const int numPrefixPortNumArg = 1;
 const char* const portZero = "0";
 const int numCharsPortZero = 2;
 
+// Server port checking constants.
+const int limitConnectionRequests = 10;
+
+// Game engine setup constants.
+const int pipeFail = -1;
+const int forkFail = -1;
+const int dup2Fail = -1;
+const int readEnd = 0;
+const int writeEnd = 1;
+const char* const msgIsReady = "isready\n";
+const int lenMsgIsReady = 8;
+const char* const msgReadyOk = "readyok";
+const char* const msgUci = "uci\n";
+const int lenMsgUci = 4;
+const char* const msgUciOk = "uciok";
+const char* const stockfish = "stockfish";
+
 // Other global constants.
 const int strMatch = 0;
 const int maxBufferSize = 80;
+const char* const readMode = "r";
 
 // Contains information for valid command line arguments.
 typedef struct CommandArgs {
@@ -46,7 +75,39 @@ typedef struct CommandArgs {
     int maxClients;
 } CommandArgs;
 
+typedef struct EngineData {
+    int fdPipeOut[2];
+    int fdPipeIn[2];
+    pid_t childProc;
+} EngineData;
+
 // Exit functions.
+
+/* exit_engine_start_fail()
+ * ------------------------
+ * Prints the error message when Stockfish cannot be started, or an error
+ * is detected when writing to Stockfish during starting or when an error is
+ * detected when reading responses from Stockfish during starting.
+ * Exits with status 6.
+ */
+void exit_engine_start_fail(void)
+{
+    fprintf(stderr, engineStartError);
+    exit(statusEngineStartFail);
+}
+
+/* unexpected_engine_fail()
+ * -----------------------------
+ * Prints the error message when Stockfish has been started and an error is
+ * detected when writing to Stockfish or when Stockfish has been started and
+ * EOF is detected.
+ * Exits with status
+ */
+void exit_unexpected_engine_fail(void)
+{
+    fprintf(stderr, engineUnexpectedFailError);
+    exit(statusEngineUnexpectedFail);
+}
 
 /* exit_port_check_fail()
  * ----------------------
@@ -55,6 +116,7 @@ typedef struct CommandArgs {
  *
  */
 void exit_port_check_fail(CommandArgs cmdArgs)
+
 {
     fprintf(stderr, portCheckError, cmdArgs.port);
     exit(statusPortCheckFail);
@@ -238,7 +300,7 @@ int check_server_port(CommandArgs cmdArgs)
         exit_port_check_fail(cmdArgs);
     }
 
-    // create a socket and bind it to ain address/port
+    // create a socket and bind it to an address/port
     int serv = socket(AF_INET, SOCK_STREAM, 0); // 0 == default stream protocol
     if (bind(serv, ai->ai_addr, sizeof(struct sockaddr))) {
         freeaddrinfo(ai);
@@ -255,9 +317,158 @@ int check_server_port(CommandArgs cmdArgs)
     // Check if this print statement stays.
     printf("%u\n", ntohs(ad.sin_port));
 
-    int fdConnect = accept(serv, 0, 0);
     freeaddrinfo(ai);
-    return fdConnect;
+    if (listen(serv, limitConnectionRequests) < 0) {
+        // Up to 10 connection requests can queue
+        // (Reality on moss is that this queue length parameter is ignored).
+        freeaddrinfo(ai);
+        exit_port_check_fail(cmdArgs);
+    }
+    return serv;
+}
+
+/* engine_start_fail_tasks()
+ * -------------------------
+ * Kills the child process, reaps it and calls the exit function for the case
+ * when uqchessserver is unable to start Stockfish or an error is detected
+ * when writing to Stockfish during its initialisation.
+ *
+ * procId: The process id of the child process (which is running Stockfish).
+ */
+void engine_start_fail_tasks(pid_t procId)
+{
+    kill(procId, SIGKILL);
+    wait(NULL);
+    exit_engine_start_fail();
+}
+
+/* start_stockfish_child_tasks()
+ * -----------------------------
+ * Tasks that the child process created in start_stockfish_engine() needs to
+ * undertake. Redirects and closes file descriptors in the child process as
+ * appropriate and runs the Stockfish program. Exits with status 98 if the
+ * call to execute the Stockfish program fails.
+ *
+ * engineInfo: A pointer to a struct containing information about the Stockfish
+ *             engine that this program makes use of.
+ */
+void start_stockfish_child_tasks(EngineData* engineInfo)
+{
+    // Set up the pipe from parent to child.
+    close(engineInfo->fdPipeOut[writeEnd]);
+    if (dup2(engineInfo->fdPipeOut[readEnd], STDIN_FILENO) == dup2Fail) {
+        close(engineInfo->fdPipeOut[readEnd]);
+        exit(unexpectedSysCall);
+    }
+    close(engineInfo->fdPipeOut[readEnd]); // Unused.
+
+    // Set up the pipe from child to parent.
+    close(engineInfo->fdPipeIn[readEnd]);
+    if (dup2(engineInfo->fdPipeIn[writeEnd], STDOUT_FILENO) == dup2Fail) {
+        close(engineInfo->fdPipeIn[writeEnd]);
+        exit(unexpectedSysCall);
+    }
+    close(engineInfo->fdPipeIn[writeEnd]); // Unused.
+
+    // Execute the Stockfish program.
+    execlp(stockfish, stockfish, NULL);
+    exit(statusChildStartFail); // Child process didn't start properly.
+}
+
+/* start_stockfish_parent_tasks()
+ * ------------------------------
+ * Saves the process id of the child process containing the stockfish program
+ * to the EngineData struct, closes unnecessary file descriptors and
+ * initialises Stockfish with "isready" and "uci" messages, checking
+ * for responses to these messages.
+ * Exits if an unexpected system call occurs or if unable to start
+ * communication with the Stockfish Engine.
+ *
+ * engineInfo: A pointer to a struct containing information about the Stockfish
+ *             engine that this program makes use of.
+ * procId: The process id of the child process (which is running Stockfish).
+ */
+void start_stockfish_parent_tasks(EngineData* engineInfo, pid_t procId)
+{
+    engineInfo->childProc = procId;
+    // Close unnecessary file descriptors.
+    close(engineInfo->fdPipeOut[readEnd]);
+    close(engineInfo->fdPipeIn[writeEnd]);
+
+    // Write "isready" to Stockfish.
+    if (write(engineInfo->fdPipeOut[writeEnd], msgIsReady, lenMsgIsReady)
+            != lenMsgIsReady) {
+        // Error encountered when writing "isready" to Stockfish.
+        engine_start_fail_tasks(procId);
+    }
+    // Keep reading until EOF or "readyok" is received.
+    FILE* fpParentRead = fdopen(engineInfo->fdPipeIn[readEnd], readMode);
+    while (true) {
+        char* response = read_line(fpParentRead);
+        if (response == NULL) {
+            // Stockfish didn't respond with readyok, it must have failed.
+            engine_start_fail_tasks(procId);
+        }
+        if (strcmp(response, msgReadyOk) == strMatch) {
+            free(response);
+            break; // "readyok" has been recieved.
+        }
+        free(response);
+    }
+    // Write "uci" to Stockfish.
+    if (write(engineInfo->fdPipeOut[writeEnd], msgUci, lenMsgUci)
+            != lenMsgUci) {
+        // Error encountered when writing "uci" to Stockfish.
+        engine_start_fail_tasks(procId);
+    }
+
+    while (true) { // Check if "uciok" has been received.
+        char* response = read_line(fpParentRead);
+        if (response == NULL) {
+            engine_start_fail_tasks(procId);
+        }
+        if (strcmp(response, msgUciOk) == strMatch) {
+            // Stockfish didn't respond with readyok, it must have failed.
+            free(response);
+            break; // "uciok" has been received.
+        }
+        free(response);
+    }
+}
+
+/* start_stockfish_engine()
+ * ------------------------
+ * Creates two pipes for communication between this program and the Stockfish
+ * engine ran in the child process, redirects file descriptors in both the
+ * parent and child process as appropriate, runs Stockfish in the child process
+ * and then initialises Stockfish with "isready" and "uci" messages, checking
+ * for responses to these messages.
+ * Exits if an unexpected system call occurs or if unable to start
+ * communication with the Stockfish Engine.
+ *
+ * engineInfo: A pointer to a struct containing information about the Stockfish
+ *             engine that this program makes use of.
+ */
+void start_stockfish_engine(EngineData* engineInfo)
+{
+    if (pipe(engineInfo->fdPipeOut) == pipeFail) {
+        exit(unexpectedSysCall);
+    }
+    if (pipe(engineInfo->fdPipeIn) == pipeFail) {
+        exit(unexpectedSysCall);
+    }
+
+    pid_t procId;
+    procId = fork();
+    if (procId == forkFail) {
+        exit(unexpectedSysCall);
+    } else if (procId == 0) {
+        // Child process.
+        start_stockfish_child_tasks(engineInfo);
+    } else {
+        // Parent process.
+        start_stockfish_parent_tasks(engineInfo, procId);
+    }
 }
 
 /* main()
@@ -273,7 +484,8 @@ int main(int argc, char** argv)
     struct CommandArgs cmdArgs = {0};
     handle_cmd_args(&cmdArgs, argc, argv);
 
-    // int fdSocket = check_server_port(cmdArgs);
-    //  struct EngineData engineInfo = start_stockfish_engine();
+    int fdServ = check_server_port(cmdArgs);
+    struct EngineData engineInfo = {0};
+    start_stockfish_engine(&engineInfo);
     exit(statusSuccess);
 }
