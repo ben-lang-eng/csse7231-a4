@@ -97,6 +97,8 @@ typedef struct CommandArgs {
     int maxClients;
 } CommandArgs;
 
+// Contains information pertaining to the Stockfish game engine started in 
+// the child process of the main thread of this program.
 typedef struct EngineData {
     int fdPipeOut[2];
     int fdPipeIn[2];
@@ -104,6 +106,7 @@ typedef struct EngineData {
     pthread_mutex_t lock;
 } EngineData;
 
+// Contains information that all threads need to access.
 typedef struct ServerData {
     struct CommandArgs cmdArgs;
     struct EngineData engineInfo;
@@ -116,13 +119,15 @@ typedef struct ServerData {
     int fdServer;
 } ServerData;
 
+// Contains information that each individual client handling thread needs to 
+// have, including shared resources and unique data.
 typedef struct ClientData {
     // Consider adding a struct pointer to ServerData here.
-    struct ServerData* serverInfo;
-    struct StockFishGameState* sfStatusGame;
-    struct GameState* statusGame;
-    struct EngineData* engineInfo;
-    int fdSocket;
+    struct ServerData* serverInfo; // Information shared by all threads.
+    struct StockFishGameState* sfStatusGame; // For this thread only.
+    struct EngineData* engineInfo; // Information shared by all threads. 
+    int fdSocket; // The socket of the client.
+    // Game information for this thread only. 
     bool versusComputer;
     bool isWhite;
     bool isBlack;
@@ -132,7 +137,6 @@ typedef struct ClientData {
 } ClientData;
 
 // Exit functions.
-
 /* exit_engine_start_fail()
  * ------------------------
  * Prints the error message when Stockfish cannot be started, or an error
@@ -144,19 +148,6 @@ void exit_engine_start_fail(void)
 {
     fprintf(stderr, engineStartError);
     exit(statusEngineStartFail);
-}
-
-/* unexpected_engine_fail()
- * -----------------------------
- * Prints the error message when Stockfish has been started and an error is
- * detected when writing to Stockfish or when Stockfish has been started and
- * EOF is detected.
- * Exits with status
- */
-void exit_unexpected_engine_fail(void)
-{
-    fprintf(stderr, engineUnexpectedFailError);
-    exit(statusEngineUnexpectedFail);
 }
 
 /* exit_port_check_fail()
