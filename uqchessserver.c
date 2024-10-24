@@ -334,6 +334,9 @@ void handle_cmd_args(CommandArgs* cmdArgs, int argc, char** argv)
  */
 int check_server_port(CommandArgs* cmdArgs)
 {
+    // REF: Learned how to cast a const char* const to a char* here:
+    // REF: https://stackoverflow.com/questions/25549562/
+    // REF: how-to-convert-const-char-to-char-in-c
     char* listenToPort = (char*)portZero;
     // Check if port is zero or absent. If absent, assign ephemeral port.
     if (cmdArgs->listenOnGiven) {
@@ -532,7 +535,7 @@ void start_stockfish_engine(EngineData* engineInfo)
  * Writes the given message to the Stockfish engine. Exits the thread if
  * unable to write to Stockfish.
  *
- * clientinfo: a struct pointer containing information for a client handling
+ * clientinfo: A struct pointer containing information for a client handling
  *             thread. contains the game state in stockfish format, information
  *             about the stockfish engine and the client socket.
  * message: The message to send to StockFish.
@@ -553,6 +556,15 @@ void write_to_stockfish(ClientData* clientInfo, char* message)
     pthread_mutex_unlock(&engineInfo.lock);
 }
 
+/* send_to_client()
+ * ----------------
+ * Sends the given message to the client being handled by the calling thread.
+ *
+ * clientinfo: A struct pointer containing information for a client handling
+ *             thread. contains the game state in stockfish format, information
+ *             about the stockfish engine and the client socket.
+ * message: The message to send to the client.
+ */
 void send_to_client(ClientData* clientInfo, char* message)
 {
     int fdSocket = clientInfo->fdSocket;
@@ -568,45 +580,6 @@ void send_to_client(ClientData* clientInfo, char* message)
     fprintf(fpSocket, "%s\n", message);
     fflush(fpSocket);
     fclose(fpSocket);
-}
-
-/* check_client_stockfish_comms()
- * ------------------------------
- * Checks if the client is able to send the "ucinewgame" and "isready" messages
- * to Stockfish. Checks that Stockfish responds with "readyok", exits the
- * thread if the check fails.
- *
- * clientInfo: A struct pointer containing information for a client handling
- *             thread. Contains the game state in Stockfish format, information
- *             about the Stockfish engine and the client socket.
- */
-void check_client_stockfish_comms(ClientData* clientInfo)
-{
-    // REF: Learned how to cast a const char* const to a char* here:
-    // REF: https://stackoverflow.com/questions/25549562/
-    // REF: how-to-convert-const-char-to-char-in-c
-    write_to_stockfish(clientInfo, (char*)msgUciNewGame);
-    //  Write "isready" to Stockfish.
-    write_to_stockfish(clientInfo, (char*)msgIsReady);
-    EngineData engineInfo = clientInfo->serverInfo->engineInfo;
-    pthread_mutex_lock(&engineInfo.lock);
-    // Keep reading until EOF or "readyok" is received.
-    FILE* fpParentRead = fdopen(dup(engineInfo.fdPipeIn[readEnd]), readMode);
-    while (true) {
-        char* response = read_line(fpParentRead);
-        if (response == NULL) {
-            // Stockfish didn't respond with readyok, it must have failed.
-            pthread_mutex_unlock(&engineInfo.lock);
-            pthread_exit(NULL);
-        }
-        if (strcmp(response, msgReadyOk) == strMatch) {
-            free(response);
-            break; // "readyok" has been recieved.
-        }
-        free(response);
-    }
-    fclose(fpParentRead);
-    pthread_mutex_unlock(&engineInfo.lock);
 }
 
 /* client_sent_invalid_cmd()
@@ -645,7 +618,7 @@ void handle_client_disconnect(ClientData* clientInfo, FILE* fpClient)
 
 /* check_client_start_message()
  * ----------------------------
- * Checks the start message sent by the client to uqchessserver.
+ * Checks the start message sent by the client to the client handling thread.
  *
  * clientinfo: a struct pointer containing information for a client handling
  *             thread. contains the game state in stockfish format, information
@@ -707,7 +680,6 @@ void check_client_start_message(ClientData* clientInfo, FILE* fpClient)
 /* handle_client()
  * ---------------
  * A start routine for clientHandlingThread.
- * Checks if the client can communicate with Stockfish.
  * Listens to the client for the start command.
  *
  * arg: Contains a ClientData struct pointer. ClientData is a struct
