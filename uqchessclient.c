@@ -371,23 +371,6 @@ void send_to_server(int fdSocket, char* message)
     fclose(fpSocket);
 }
 
-/* copy_send_const_msg()
- * ---------------------
- * Copies the given constant string and then sends the copied string to the
- * server.
- *
- * fdSocket: A file descriptor to the socket that is connected to
- *           the port specified in the command line arguments.
- * outMessage: A global constant string to be sent to the server (e.g. "board",
- *             "newgame", etc.).
- */
-void copy_send_const_msg(int fdSocket, const char* const outMessage)
-{
-    char message[strlen(outMessage) + 1];
-    strcpy(message, outMessage);
-    send_to_server(fdSocket, message);
-}
-
 /* handle_newgame_command()
  * ------------------------
  * Prepares a "start" message to send to the server whenever the "newgame"
@@ -441,7 +424,10 @@ void handle_print_or_resign_command(
     if (!threadInfo.statusGame.isStarted) {
         fprintf(stderr, notInProgressError);
     } else {
-        copy_send_const_msg(threadInfo.fdSocket, message);
+        // REF: Learned how to cast a const char* const to a char* here:
+        // REF: https://stackoverflow.com/questions/25549562/
+        // REF: how-to-convert-const-char-to-char-in-c
+        send_to_server(threadInfo.fdSocket, (char*)message);
     }
 }
 
@@ -464,7 +450,7 @@ void handle_hint_or_possible_command(
     } else if (!threadInfo.statusGame.isPlayerTurn) {
         fprintf(stderr, notYourTurnError);
     } else {
-        copy_send_const_msg(threadInfo.fdSocket, message);
+        send_to_server(threadInfo.fdSocket, (char*)message);
     }
 }
 
