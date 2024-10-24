@@ -61,6 +61,19 @@ const int lenMsgUci = 4;
 const char* const msgUciOk = "uciok";
 const char* const stockfish = "stockfish";
 
+// Thread constants.
+const char* const msgUciNewGame = "ucinewgame\n";
+const int lenMsgUciNewGame = 11;
+const char* const startInMsg = "start ";
+const int lenStartInMsg = 6;
+const char* const computerInMsg = "computer ";
+const int lenComputerInMsg = 9;
+const char* const humanInMsg = "human ";
+const int lenHumanInMsg = 6;
+const char* const blackInMsg = "black";
+const char* const whiteInMsg = "white";
+const char* const eitherInMsg = "either";
+
 // Other global constants.
 const int strMatch = 0;
 const int maxBufferSize = 80;
@@ -71,6 +84,7 @@ typedef struct CommandArgs {
     bool listenOnGiven;
     char* port; // The localhost port the server is listening on.
     // The number of simultaneous client connections to be permitted.
+    uint16_t listeningOn;
     bool maxClientsGiven;
     int maxClients;
 } CommandArgs;
@@ -79,7 +93,36 @@ typedef struct EngineData {
     int fdPipeOut[2];
     int fdPipeIn[2];
     pid_t childProc;
+    pthread_mutex_t lock;
 } EngineData;
+
+typedef struct GameState {
+    bool isStarted;
+    bool isFinished;
+    bool isTurnWhite;
+    bool isTurnBlack;
+
+    // Add struct members from the library functions.
+} GameState;
+
+typedef struct ServerData {
+    struct CommandArgs cmdArgs;
+    struct EngineData engineInfo;
+    int numClients;
+    int* fdSockets;
+    // Array of client sockets, message all clients if Stockfish dead.
+    // A locked statistics struct.
+    // An array of available games?
+    // An array of gamestates?
+    int fdServer;
+} ServerData;
+
+typedef struct ClientData {
+    // Consider adding a struct pointer to ServerData here.
+    struct StockFishGameState* stockFishGameInfo;
+    struct EngineData* engineInfo;
+    int fdSocket;
+} ClientData;
 
 // Exit functions.
 
@@ -266,6 +309,9 @@ void handle_cmd_args(CommandArgs* cmdArgs, int argc, char** argv)
             exit_invalid_cmd_args();
         }
     }
+    if (!cmdArgs->maxClientsGiven) {
+        cmdArgs->maxClients = limitMaxClients;
+    }
 }
 
 /* check_server_port()
@@ -279,12 +325,12 @@ void handle_cmd_args(CommandArgs* cmdArgs, int argc, char** argv)
  *
  * Returns: A file descriptor of the created socket.
  */
-int check_server_port(CommandArgs cmdArgs)
+int check_server_port(CommandArgs* cmdArgs)
 {
     char* listenToPort = (char*)portZero;
     // Check if port is zero or absent. If absent, assign ephemeral port.
-    if (cmdArgs.listenOnGiven) {
-        listenToPort = cmdArgs.port;
+    if (cmdArgs->listenOnGiven) {
+        listenToPort = cmdArgs->port;
     }
 
     struct addrinfo* ai = 0;
@@ -297,14 +343,14 @@ int check_server_port(CommandArgs cmdArgs)
 
     if ((err = getaddrinfo(NULL, listenToPort, &hints, &ai))) {
         freeaddrinfo(ai);
-        exit_port_check_fail(cmdArgs);
+        exit_port_check_fail(*cmdArgs);
     }
 
     // create a socket and bind it to an address/port
     int serv = socket(AF_INET, SOCK_STREAM, 0); // 0 == default stream protocol
     if (bind(serv, ai->ai_addr, sizeof(struct sockaddr))) {
         freeaddrinfo(ai);
-        exit_port_check_fail(cmdArgs);
+        exit_port_check_fail(*cmdArgs);
     }
 
     struct sockaddr_in ad;
@@ -312,17 +358,17 @@ int check_server_port(CommandArgs cmdArgs)
     socklen_t len = sizeof(struct sockaddr_in);
     if (getsockname(serv, (struct sockaddr*)&ad, &len)) {
         freeaddrinfo(ai);
-        exit_port_check_fail(cmdArgs);
+        exit_port_check_fail(*cmdArgs);
     }
-    // Check if this print statement stays.
-    printf("%u\n", ntohs(ad.sin_port));
+
+    cmdArgs->listeningOn = ntohs(ad.sin_port);
 
     freeaddrinfo(ai);
     if (listen(serv, limitConnectionRequests) < 0) {
         // Up to 10 connection requests can queue
         // (Reality on moss is that this queue length parameter is ignored).
         freeaddrinfo(ai);
-        exit_port_check_fail(cmdArgs);
+        exit_port_check_fail(*cmdArgs);
     }
     return serv;
 }
@@ -402,7 +448,7 @@ void start_stockfish_parent_tasks(EngineData* engineInfo, pid_t procId)
         engine_start_fail_tasks(procId);
     }
     // Keep reading until EOF or "readyok" is received.
-    FILE* fpParentRead = fdopen(engineInfo->fdPipeIn[readEnd], readMode);
+    FILE* fpParentRead = fdopen(dup(engineInfo->fdPipeIn[readEnd]), readMode);
     while (true) {
         char* response = read_line(fpParentRead);
         if (response == NULL) {
@@ -434,6 +480,7 @@ void start_stockfish_parent_tasks(EngineData* engineInfo, pid_t procId)
         }
         free(response);
     }
+    fclose(fpParentRead);
 }
 
 /* start_stockfish_engine()
@@ -451,6 +498,7 @@ void start_stockfish_parent_tasks(EngineData* engineInfo, pid_t procId)
  */
 void start_stockfish_engine(EngineData* engineInfo)
 {
+    pthread_mutex_lock(&engineInfo->lock);
     if (pipe(engineInfo->fdPipeOut) == pipeFail) {
         exit(unexpectedSysCall);
     }
@@ -469,6 +517,244 @@ void start_stockfish_engine(EngineData* engineInfo)
         // Parent process.
         start_stockfish_parent_tasks(engineInfo, procId);
     }
+    pthread_mutex_unlock(&engineInfo->lock);
+}
+
+/* write_to_stockfish()
+ * --------------------
+ * Writes the given message to the Stockfish engine. Exits the thread if
+ * unable to write to Stockfish.
+ *
+ * clientinfo: a struct pointer containing information for a client handling
+ *             thread. contains the game state in stockfish format, information
+ *             about the stockfish engine and the client socket.
+ * message: The message to send to StockFish.
+ */
+void write_to_stockfish(ClientData* clientInfo, char* message)
+{
+    EngineData* engineInfo = clientInfo->engineInfo;
+    pthread_mutex_lock(&engineInfo->lock);
+
+    int lenMessage = strlen(message);
+
+    if (write(engineInfo->fdPipeOut[writeEnd], message, lenMessage)
+            != lenMessage) {
+        // Error encountered when writing the message to Stockfish.
+        free(clientInfo);
+        pthread_mutex_unlock(&engineInfo->lock);
+        pthread_exit(NULL);
+    }
+    pthread_mutex_unlock(&engineInfo->lock);
+}
+
+/* check_client_stockfish_comms()
+ * ------------------------------
+ * Checks if the client is able to send the "ucinewgame" and "isready" messages
+ * to Stockfish. Checks that Stockfish responds with "readyok", exits the
+ * thread if the check fails.
+ *
+ * clientInfo: A struct pointer containing information for a client handling
+ *             thread. Contains the game state in Stockfish format, information
+ *             about the Stockfish engine and the client socket.
+ */
+void check_client_stockfish_comms(ClientData* clientInfo)
+{
+    write_to_stockfish(clientInfo, (char*)msgUciNewGame);
+    // Write "isready" to Stockfish.
+    write_to_stockfish(clientInfo, (char*)msgIsReady);
+    EngineData* engineInfo = clientInfo->engineInfo;
+    // Keep reading until EOF or "readyok" is received.
+    FILE* fpParentRead = fdopen(dup(engineInfo->fdPipeIn[readEnd]), readMode);
+    while (true) {
+        char* response = read_line(fpParentRead);
+        if (response == NULL) {
+            // Stockfish didn't respond with readyok, it must have failed.
+            pthread_exit(NULL);
+            printf("The response from stockfish was null!");
+        }
+        if (strcmp(response, msgReadyOk) == strMatch) {
+            free(response);
+            break; // "readyok" has been recieved.
+        }
+        free(response);
+    }
+    fclose(fpParentRead);
+    pthread_mutex_unlock(&engineInfo->lock);
+}
+
+/* check_client_start_message()
+ * ----------------------------
+ * Checks the start message sent by the client to uqchessserver.
+ *
+ * clientInfo: A struct pointer containing information for a client handling
+ *             thread. Contains the game state in Stockfish format, information
+ *             about the Stockfish engine and the client socket.
+ * fpClient: A file stream to the client's socket.
+ * clientTurn: A pointer to a bool that shows if it is the turn of the current
+ *             client handling thread.
+ */
+void check_client_start_message(
+        ClientData* clientInfo, FILE* fpClient, bool* clientTurn)
+{
+    char* response = read_line(fpClient);
+    if (response == NULL) {
+        // Client has disconnected.
+        free(clientInfo); // The struct itself has been malloc'ed.
+        fclose(fpClient);
+        pthread_exit(NULL);
+    }
+    printf("%s\n", response);
+    char* copyResponse = response;
+    if (strncmp(response, startInMsg, lenStartInMsg) != strMatch) {
+        // What needs to be done if the client sends an invalid message?
+    }
+
+    response += lenStartInMsg;
+    if (strncmp(response, computerInMsg, lenComputerInMsg) == strMatch) {
+        // Playing against the computer.
+        response += lenComputerInMsg;
+    } else if (strncmp(response, humanInMsg, lenHumanInMsg) == strMatch) {
+        // Playing against a human.
+        response += lenHumanInMsg;
+    } else {
+        // What needs to be done if the client sends an invalid message?
+    }
+
+    *clientTurn = false;
+    if (strcmp(response, blackInMsg) == strMatch) {
+        // Playing as black.
+        *clientTurn = false;
+    } else if (strcmp(response, whiteInMsg) == strMatch) {
+        // Playing as white.
+        *clientTurn = true;
+    } else if (strcmp(response, eitherInMsg) == strMatch) {
+        // Playing as either.
+    } else {
+        // What needs to be done if the client sends an invalid message?
+        // Client didn't give "black", "white" or "either".
+    }
+    // If versus a computer and stating "either", this is illegal.
+    free(copyResponse);
+}
+
+/* handle_client()
+ * ---------------
+ * A start routine for clientHandlingThread.
+ * Checks if the client can communicate with Stockfish.
+ * Listens to the client for the start command.
+ *
+ * arg: Contains a ClientData struct pointer. ClientData is a struct containing
+ *      containing information for a client handling thread. Contains the game
+ *      state in Stockfish format, information about the Stockfish engine and
+ *      the client socket.
+ */
+void* handle_client(void* arg)
+{
+    ClientData* clientInfo = (ClientData*)arg;
+    // Check if the client can talk to stockfish.
+    check_client_stockfish_comms(clientInfo);
+
+    // Listen to the client, for the start command.
+    FILE* fpClient = fdopen(dup(clientInfo->fdSocket), readMode);
+    bool clientTurn = false;
+    check_client_start_message(clientInfo, fpClient, &clientTurn);
+    // Only going to handle human versus computer.
+
+    while (true) {
+        // char* moveCommand = NULL
+        // Check if it is the human's turn!
+        if (clientTurn) {
+            // If human's turn.
+            char* response = read_line(fpClient);
+            free(response);
+
+        } else {
+            // Computer
+        }
+
+        // if moveCommand
+        // send move to stockfish.
+        // check if the position has changed.
+        // if the move hasn't changed, handle error appropriately.
+    }
+
+    // fclose(fpClient); ????
+
+    free(clientInfo); // The struct itself has been malloc'ed.
+    return NULL;
+}
+
+/* process_connections()
+ * ---------------------
+ * Repeatedly accepts connections from clients up the the specified limit.
+ * Spawns a new client handling thread for each successful connection.
+ *
+ * serverInfo: A pointer to a struct containing information that all threads
+ *             need to access. Includes the command line arguments given,
+ *             information about the Stockfish engine, the current number of
+ *             active clients and the file descriptor of the server socket.
+ */
+void process_connections(ServerData* serverInfo)
+{
+    int fdSocket;
+    struct sockaddr_in fromAddr;
+    socklen_t fromAddrSize;
+
+    // Repeatedly accept connections and process data (capitalise)
+    while (1) {
+        // Need to block indefinitely until another client leaves.
+        if (serverInfo->numClients > serverInfo->cmdArgs.maxClients) {
+            continue;
+        }
+        fromAddrSize = sizeof(struct sockaddr_in);
+        // Block, waiting for a new connection. (fromAddr will be populated
+        // with address of client)
+        fdSocket = accept(serverInfo->fdServer, (struct sockaddr*)&fromAddr,
+                &fromAddrSize);
+        if (fdSocket < 0) {
+            exit(unexpectedSysCall);
+        }
+
+        // Turn our client address into a hostname and print out both
+        // the address and hostname as well as the port number
+        char hostname[NI_MAXHOST];
+        int error = getnameinfo((struct sockaddr*)&fromAddr, fromAddrSize,
+                hostname, NI_MAXHOST, NULL, 0, 0);
+        if (error) {
+            exit(unexpectedSysCall);
+        }
+
+        // Create a thread to deal with client
+        ClientData* clientInfo = calloc(1, sizeof(ClientData));
+        clientInfo->engineInfo = &serverInfo->engineInfo;
+        clientInfo->fdSocket = fdSocket;
+        pthread_t clientHandlingThread;
+        pthread_create(&clientHandlingThread, NULL, handle_client, clientInfo);
+        pthread_detach(clientHandlingThread);
+    }
+}
+
+/* build_server_data()
+ * -------------------
+ * Initialises a ServerData struct.
+ *
+ * serverInfo: A pointer to a struct containing information that the server
+ *             and all threads need to access. Includes the command line
+ *             arguments given, information about the Stockfish engine, the
+ *             current number of active clients and the file descriptor of the
+ *             server socket.
+ * cmdArgs: A pointer to a struct containing information pertaining to the
+ *          command line arguments given.
+ * engineInfo: A pointer to a struct containing information about the Stockfish
+ *             engine that this program makes use of.
+ * fdServer: A file descriptor of the server's socket.
+ */
+void build_server_data(ServerData* serverInfo, CommandArgs cmdArgs,
+        EngineData engineInfo, int fdServer)
+{
+    serverInfo->cmdArgs = cmdArgs;
+    serverInfo->engineInfo = engineInfo;
+    serverInfo->fdServer = fdServer;
 }
 
 /* main()
@@ -483,9 +769,19 @@ int main(int argc, char** argv)
     // Check the command line arguments, save to a struct if valid.
     struct CommandArgs cmdArgs = {0};
     handle_cmd_args(&cmdArgs, argc, argv);
-
-    int fdServ = check_server_port(cmdArgs);
+    // Track the state of the engine, start the engine.
     struct EngineData engineInfo = {0};
+    pthread_mutex_init(&engineInfo.lock, NULL);
     start_stockfish_engine(&engineInfo);
+    // Check the server port, print the port being listened on and flush.
+    int fdServer = check_server_port(&cmdArgs);
+    fprintf(stderr, "%u\n", cmdArgs.listeningOn);
+    fflush(stderr);
+
+    // Get uqchessserver to accept connections.
+    struct ServerData serverInfo = {0};
+    build_server_data(&serverInfo, cmdArgs, engineInfo, fdServer);
+    process_connections(&serverInfo);
+
     exit(statusSuccess);
 }
