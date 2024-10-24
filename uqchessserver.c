@@ -89,20 +89,20 @@ const char* const writeMode = "w";
 
 // Contains information for valid command line arguments.
 typedef struct CommandArgs {
-    bool listenOnGiven;
+    bool listenOnGiven; // Was a port to listen on given?
     char* port; // The localhost port the server is listening on.
     // The number of simultaneous client connections to be permitted.
-    uint16_t listeningOn;
-    bool maxClientsGiven;
-    int maxClients;
+    uint16_t listeningOn; // The port number that the server is listening on.
+    bool maxClientsGiven; // Was a maximum number of clients specified?
+    int maxClients; // The maximum number of simultaneous client connections.
 } CommandArgs;
 
-// Contains information pertaining to the Stockfish game engine started in 
+// Contains information pertaining to the Stockfish game engine started in
 // the child process of the main thread of this program.
 typedef struct EngineData {
-    int fdPipeOut[2];
-    int fdPipeIn[2];
-    pid_t childProc;
+    int fdPipeOut[2]; // The pipe from the main thread to stockfish.
+    int fdPipeIn[2]; // The pipe from stockfish to the main thead.
+    pid_t childProc; // The process ID of the child process.
     pthread_mutex_t lock;
 } EngineData;
 
@@ -112,22 +112,18 @@ typedef struct ServerData {
     struct EngineData engineInfo;
     int numClients;
     int* fdSockets;
-    // Array of client sockets, message all clients if Stockfish dead.
-    // A locked statistics struct.
-    // An array of available games?
-    // An array of gamestates?
     int fdServer;
 } ServerData;
 
-// Contains information that each individual client handling thread needs to 
+// Contains information that each individual client handling thread needs to
 // have, including shared resources and unique data.
 typedef struct ClientData {
     // Consider adding a struct pointer to ServerData here.
     struct ServerData* serverInfo; // Information shared by all threads.
     struct StockFishGameState* sfStatusGame; // For this thread only.
-    struct EngineData* engineInfo; // Information shared by all threads. 
+    struct EngineData* engineInfo; // Information shared by all threads.
     int fdSocket; // The socket of the client.
-    // Game information for this thread only. 
+    // Game information for this thread only.
     bool versusComputer;
     bool isWhite;
     bool isBlack;
@@ -157,7 +153,6 @@ void exit_engine_start_fail(void)
  *
  */
 void exit_port_check_fail(CommandArgs cmdArgs)
-
 {
     fprintf(stderr, portCheckError, cmdArgs.port);
     exit(statusPortCheckFail);
@@ -221,19 +216,16 @@ void check_listenon_args(
         CommandArgs* cmdArgs, int* currentArgIndex, int argc, char** argv)
 {
     int argNum = *currentArgIndex;
-    // REF: Learned about one line if statements here:
-    // REF: https://stackoverflow.com/questions/44988201/
-    // REF: do-nothing-in-the-else-part-of-the-ternary-operator
-    // "--listenOn" was already given
-    if (cmdArgs->listenOnGiven) {
+
+    if (cmdArgs->listenOnGiven) { // "--listenOn" was already given
         exit_invalid_cmd_args();
     }
     cmdArgs->listenOnGiven = true;
+
     argNum++;
     check_has_following_arg(argNum, argc);
     char* arg = argv[argNum];
     check_is_empty_string(arg); // Was "" given as the argument?
-
     *currentArgIndex = argNum; // Update value so that next arg is checked.
     cmdArgs->port = arg;
 }
@@ -250,7 +242,6 @@ void check_listenon_args(
  *                  checked.
  * argc: The size of argv[], including the program name.
  * argv: The array of command line arguments given.
- *
  */
 void check_max_clients_args(
         CommandArgs* cmdArgs, int* currentArgIndex, int argc, char** argv)
@@ -262,6 +253,7 @@ void check_max_clients_args(
         exit_invalid_cmd_args();
     }
     cmdArgs->maxClientsGiven = true;
+
     argNum++;
     check_has_following_arg(argNum, argc);
     char* arg = argv[argNum];
@@ -290,9 +282,11 @@ void check_max_clients_args(
 void handle_cmd_args(CommandArgs* cmdArgs, int argc, char** argv)
 {
     if (argc > maxPossibleCmdArgs) {
+        // Too many command line arguments were given.
         exit_invalid_cmd_args();
     }
 
+    // Check each command line argument after the program name.
     for (int i = firstCmdArgIndex; i < argc; i++) {
         char* arg = argv[i];
         check_is_empty_string(arg); // Was "" given as an argument?
@@ -307,6 +301,8 @@ void handle_cmd_args(CommandArgs* cmdArgs, int argc, char** argv)
             exit_invalid_cmd_args();
         }
     }
+
+    // If the maximum number of clients was not given, the default is 500.
     if (!cmdArgs->maxClientsGiven) {
         cmdArgs->maxClients = limitMaxClients;
     }
@@ -342,18 +338,20 @@ int check_server_port(CommandArgs* cmdArgs)
     hints.ai_flags = AI_PASSIVE;
     int err;
 
+    // Attempt to populate the addrinfo structures, exit if it fails.
     if ((err = getaddrinfo(NULL, listenToPort, &hints, &ai))) {
         freeaddrinfo(ai);
         exit_port_check_fail(*cmdArgs);
     }
 
-    // create a socket and bind it to an address/port
+    // Create a socket and bind it to an address/port. Exit if it fails.
     int serv = socket(AF_INET, SOCK_STREAM, 0); // 0 == default stream protocol
     if (bind(serv, ai->ai_addr, sizeof(struct sockaddr))) {
         freeaddrinfo(ai);
         exit_port_check_fail(*cmdArgs);
     }
 
+    // Attempt to get the current address to which the socket is bound.
     struct sockaddr_in ad;
     memset(&ad, 0, sizeof(struct sockaddr_in));
     socklen_t len = sizeof(struct sockaddr_in);
@@ -362,12 +360,11 @@ int check_server_port(CommandArgs* cmdArgs)
         exit_port_check_fail(*cmdArgs);
     }
 
-    cmdArgs->listeningOn = ntohs(ad.sin_port);
-
-    freeaddrinfo(ai);
+    cmdArgs->listeningOn = ntohs(ad.sin_port); // Print this in main().
+    freeaddrinfo(ai); // No longer needed.
+    // Mark the socket as a socket that accepts incoming connections.
     if (listen(serv, limitConnectionRequests) < 0) {
-        // Up to 10 connection requests can queue
-        // (Reality on moss is that this queue length parameter is ignored).
+        // (Reality on moss is that limitConnectionRequests is ignored).
         freeaddrinfo(ai);
         exit_port_check_fail(*cmdArgs);
     }
@@ -384,9 +381,9 @@ int check_server_port(CommandArgs* cmdArgs)
  */
 void engine_start_fail_tasks(pid_t procId)
 {
-    kill(procId, SIGKILL);
-    wait(NULL);
-    exit_engine_start_fail();
+    kill(procId, SIGKILL); // Kill the child process.
+    wait(NULL); // Reap the child process.
+    exit_engine_start_fail(); // Print the error message and exit.
 }
 
 /* start_stockfish_child_tasks()
@@ -422,6 +419,27 @@ void start_stockfish_child_tasks(EngineData* engineInfo)
     exit(statusChildStartFail); // Child process didn't start properly.
 }
 
+/* write_to_stockfish()
+ * --------------------
+ * Writes the given message to the Stockfish engine. Exits the program if
+ * unable to write to Stockfish.
+ *
+ * clientinfo: A struct pointer containing information for a client handling
+ *             thread. contains the game state in stockfish format, information
+ *             about the stockfish engine and the client socket.
+ * message: The message to send to StockFish.
+ */
+void write_to_stockfish(EngineData* engineInfo, pid_t procId, char* message)
+{
+    int lenMessage = strlen(message);
+
+    if (write(engineInfo->fdPipeOut[writeEnd], message, lenMessage)
+            != lenMessage) {
+        // Error encountered when writing the message to Stockfish.
+        engine_start_fail_tasks(procId);
+    }
+}
+
 /* start_stockfish_parent_tasks()
  * ------------------------------
  * Saves the process id of the child process containing the stockfish program
@@ -443,19 +461,20 @@ void start_stockfish_parent_tasks(EngineData* engineInfo, pid_t procId)
     close(engineInfo->fdPipeIn[writeEnd]);
 
     // Write "isready" to Stockfish.
-    if (write(engineInfo->fdPipeOut[writeEnd], msgIsReady, lenMsgIsReady)
-            != lenMsgIsReady) {
-        // Error encountered when writing "isready" to Stockfish.
-        engine_start_fail_tasks(procId);
-    }
+    write_to_stockfish(engineInfo, procId, (char*)msgIsReady);
+
+    // Duplicate the file descriptor so the original isn't closed.
+    int fdPipeInReadEndCopy = dup(engineInfo->fdPipeIn[readEnd]);
+    FILE* fpParentRead = fdopen(fdPipeInReadEndCopy, readMode);
+
     // Keep reading until EOF or "readyok" is received.
-    FILE* fpParentRead = fdopen(dup(engineInfo->fdPipeIn[readEnd]), readMode);
     while (true) {
         char* response = read_line(fpParentRead);
         if (response == NULL) {
             // Stockfish didn't respond with readyok, it must have failed.
             engine_start_fail_tasks(procId);
         }
+
         if (strcmp(response, msgReadyOk) == strMatch) {
             free(response);
             break; // "readyok" has been recieved.
@@ -463,11 +482,7 @@ void start_stockfish_parent_tasks(EngineData* engineInfo, pid_t procId)
         free(response);
     }
     // Write "uci" to Stockfish.
-    if (write(engineInfo->fdPipeOut[writeEnd], msgUci, lenMsgUci)
-            != lenMsgUci) {
-        // Error encountered when writing "uci" to Stockfish.
-        engine_start_fail_tasks(procId);
-    }
+    write_to_stockfish(engineInfo, procId, (char*)msgUci);
 
     while (true) { // Check if "uciok" has been received.
         char* response = read_line(fpParentRead);
@@ -481,7 +496,8 @@ void start_stockfish_parent_tasks(EngineData* engineInfo, pid_t procId)
         }
         free(response);
     }
-    fclose(fpParentRead);
+
+    fclose(fpParentRead); // Stream no longer rqeuired.
 }
 
 /* start_stockfish_engine()
@@ -500,6 +516,8 @@ void start_stockfish_parent_tasks(EngineData* engineInfo, pid_t procId)
 void start_stockfish_engine(EngineData* engineInfo)
 {
     pthread_mutex_lock(&engineInfo->lock);
+
+    // Create two pipes, one to Stockfish, one from Stockfish.
     if (pipe(engineInfo->fdPipeOut) == pipeFail) {
         exit(unexpectedSysCall);
     }
@@ -507,10 +525,12 @@ void start_stockfish_engine(EngineData* engineInfo)
         exit(unexpectedSysCall);
     }
 
+    // Create child process, have child and parent processes do their
+    // respective tasks.
     pid_t procId;
     procId = fork();
     if (procId == forkFail) {
-        exit(unexpectedSysCall);
+        exit(unexpectedSysCall); // Fork failed.
     } else if (procId == 0) {
         // Child process.
         start_stockfish_child_tasks(engineInfo);
@@ -519,32 +539,6 @@ void start_stockfish_engine(EngineData* engineInfo)
         start_stockfish_parent_tasks(engineInfo, procId);
     }
     pthread_mutex_unlock(&engineInfo->lock);
-}
-
-/* write_to_stockfish()
- * --------------------
- * Writes the given message to the Stockfish engine. Exits the thread if
- * unable to write to Stockfish.
- *
- * clientinfo: A struct pointer containing information for a client handling
- *             thread. contains the game state in stockfish format, information
- *             about the stockfish engine and the client socket.
- * message: The message to send to StockFish.
- */
-void write_to_stockfish(ClientData* clientInfo, char* message)
-{
-    EngineData engineInfo = clientInfo->serverInfo->engineInfo;
-    pthread_mutex_lock(&engineInfo.lock);
-    int lenMessage = strlen(message);
-
-    if (write(engineInfo.fdPipeOut[writeEnd], message, lenMessage)
-            != lenMessage) {
-        // Error encountered when writing the message to Stockfish.
-        free(clientInfo);
-        pthread_mutex_unlock(&engineInfo.lock);
-        pthread_exit(NULL);
-    }
-    pthread_mutex_unlock(&engineInfo.lock);
 }
 
 /* send_to_client()
@@ -559,17 +553,18 @@ void write_to_stockfish(ClientData* clientInfo, char* message)
 void send_to_client(ClientData* clientInfo, char* message)
 {
     int fdSocket = clientInfo->fdSocket;
+    // Copy the file descriptor so the original doesn't get closed.
     int fdSocketCopy = dup(fdSocket);
     FILE* fpSocket = fdopen(fdSocketCopy, writeMode);
-    if (fpSocket == NULL) {
-        // Consider how freeing dynamically allocated memory needs to be done
-        // here.
+    if (fpSocket == NULL) { // Connection to client is closed.
         free(clientInfo);
         pthread_exit(NULL);
     }
 
+    // Send message to client and flush.
     fprintf(fpSocket, "%s\n", message);
     fflush(fpSocket);
+    // File stream no longer needed.
     fclose(fpSocket);
 }
 
@@ -584,9 +579,11 @@ void send_to_client(ClientData* clientInfo, char* message)
  */
 void client_sent_invalid_cmd(ClientData* clientInfo)
 {
+    // Construct "error command" message.
     char message[maxBufferSize];
     strcpy(message, errorOutMsg);
     strcat(message, invalidCommandMsg);
+    // Send it to the client.
     send_to_client(clientInfo, message);
 }
 
@@ -625,35 +622,35 @@ void check_client_start_message(ClientData* clientInfo, FILE* fpClient)
     }
     char* copyResponse = response;
     if (strncmp(response, startInMsg, lenStartInMsg) != strMatch) {
+        client_sent_invalid_cmd(clientInfo); // Didn't receive "started ".
+        return;
+    }
+    response += lenStartInMsg; // Move pointer along.
+
+    // Check for "computer" or "human".
+    if (strncmp(response, computerInMsg, lenComputerInMsg) == strMatch) {
+        clientInfo->versusComputer = true; // Playing against the computer.
+        response += lenComputerInMsg; // Move pointer along.
+    } else if (strncmp(response, humanInMsg, lenHumanInMsg) == strMatch) {
+        response += lenHumanInMsg; // Playing against a human.
+    } else {
+        client_sent_invalid_cmd(clientInfo); // Not "computer" or "human".
+        return;
+    }
+
+    // Check for "black", "white" or "either".
+    if (strcmp(response, blackInMsg) == strMatch) {
+        clientInfo->isBlack = true; // Playing as black.
+    } else if (strcmp(response, whiteInMsg) == strMatch) { // Playing as white.
+        clientInfo->isWhite = true;
+        clientInfo->isClientTurn = true; // White has first turn.
+    } else if (strcmp(response, eitherInMsg) == strMatch) { // "either".
+    } else { // The message is invalid.
         client_sent_invalid_cmd(clientInfo);
         return;
     }
-    response += lenStartInMsg;
-    if (strncmp(response, computerInMsg, lenComputerInMsg) == strMatch) {
-        clientInfo->versusComputer = true; // Playing against the computer.
-        response += lenComputerInMsg;
-    } else if (strncmp(response, humanInMsg, lenHumanInMsg) == strMatch) {
-        response += lenHumanInMsg; // Playing against a human.
-    } else { // What needs to be done if the client sends an invalid message?
-    }
 
-    if (strcmp(response, blackInMsg) == strMatch) {
-        clientInfo->isBlack = true; // Playing as black.
-    } else if (strcmp(response, whiteInMsg) == strMatch) {
-        // Playing as white.
-        clientInfo->isWhite = true;
-        clientInfo->isClientTurn = true;
-    } else if (strcmp(response, eitherInMsg) == strMatch) {
-        // Playing as either.
-    } else {
-        // What needs to be done if the client sends an invalid message?
-        // Client didn't give "black", "white" or "either".
-        strcpy(message, errorOutMsg);
-        strcat(message, invalidCommandMsg);
-        send_to_client(clientInfo, message);
-        return;
-    }
-    // If versus a computer and stating "either", this is illegal.
+    // Prepare message to be sent to the client.
     strcpy(message, startedOutMsg);
     if (clientInfo->versusComputer && clientInfo->isBlack) {
         strcat(message, blackInMsg);
@@ -683,9 +680,11 @@ void* handle_client(void* arg)
     ClientData* clientInfo = (ClientData*)arg;
 
     int fdSocket = clientInfo->fdSocket;
+    // Copy the file descriptor so the original isn't closed.
     int fdSocketCopy = dup(fdSocket);
     FILE* fpClient = fdopen(fdSocketCopy, readMode);
     if (fpClient == NULL) {
+        // Client has disconnected.
         free(clientInfo);
         pthread_exit(NULL);
     }
@@ -696,8 +695,9 @@ void* handle_client(void* arg)
             continue;
         }
     }
-    fclose(fpClient);
 
+    // Thread cleanup before returning.
+    fclose(fpClient);
     free(clientInfo); // The struct itself has been malloc'ed.
     return NULL;
 }
@@ -718,7 +718,7 @@ void process_connections(ServerData* serverInfo)
     struct sockaddr_in fromAddr;
     socklen_t fromAddrSize;
 
-    // Repeatedly accept connections and process data (capitalise)
+    // Repeatedly accept connections and process data.
     while (true) {
         // Need to block indefinitely until another client leaves.
         if (serverInfo->numClients > serverInfo->cmdArgs.maxClients) {
@@ -726,25 +726,25 @@ void process_connections(ServerData* serverInfo)
         }
         fromAddrSize = sizeof(struct sockaddr_in);
         // Block, waiting for a new connection. (fromAddr will be populated
-        // with address of client)
+        // with address of client).
         fdSocket = accept(serverInfo->fdServer, (struct sockaddr*)&fromAddr,
                 &fromAddrSize);
         if (fdSocket < 0) {
-            exit(unexpectedSysCall);
+            exit(unexpectedSysCall); // Accept didn't work properly.
         }
 
-        // Turn our client address into a hostname and print out both
-        // the address and hostname as well as the port number
+        // Turn the client address into a hostname and print out both
+        // the address and hostname as well as the port number.
         char hostname[NI_MAXHOST];
         int error = getnameinfo((struct sockaddr*)&fromAddr, fromAddrSize,
                 hostname, NI_MAXHOST, NULL, 0, 0);
         if (error) {
-            exit(unexpectedSysCall);
+            exit(unexpectedSysCall); // Function call getnameinfo failed.
         }
 
-        // Create a thread to deal with client
+        // Create a thread to deal with client.
         ClientData* clientInfo = calloc(1, sizeof(ClientData));
-        clientInfo->serverInfo = serverInfo;
+        clientInfo->serverInfo = serverInfo; // All threads need this info.
         clientInfo->fdSocket = fdSocket;
         pthread_t clientHandlingThread;
         pthread_create(&clientHandlingThread, NULL, handle_client, clientInfo);
