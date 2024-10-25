@@ -6,15 +6,18 @@
 #include <unistd.h>
 #include <pthread.h>
 #include "readline.h"
+
 // Exit codes.
 const int statusSuccess = 0;
 const int statusServerClosed = 3;
 const int statusInvalidCmdArgs = 5;
 const int statusPortCheckFail = 18;
 const int statusUnexpectedSysCall = 99;
+
 // stdout messages.
 const char* const welcomeMessage
         = "Welcome to UQChessClient - written by REDACTED\n";
+
 // stderror messages.
 const char* const serverClosedError
         = "uqchessclient: server connection closed\n";
@@ -36,9 +39,8 @@ const char* const whiteArg = "white";
 const char* const blackArg = "black";
 const char* const machineArg = "machine";
 const char* const humanArg = "human";
-const char* const dashes = "--";
+
 // Other command line argument handling constants.
-const char* const emptyString = "";
 const int minReqCmdArgs = 2;
 const int maxPossibleCmdArgs = 6;
 const int firstCmdArgIndex = 1;
@@ -62,8 +64,8 @@ const char* const quitInput = "quit";
 
 // Messages to be sent to the server.
 const char* const startOutMsg = "start "; // User input of "newgame".
-const char* const computerOutMsg = "computer";
-const char* const eitherOutMsg = "either";
+const char* const computerOutMsg = "computer"; // Versus computer.
+const char* const eitherOutMsg = "either"; // Either colour.
 const char* const boardOutMsg = "board"; // User input of "print".
 const char* const hintBestOutMsg = "hint best"; // User input of "hint".
 const char* const hintAllOutMsg = "hint all"; // User input of "possible".
@@ -73,20 +75,21 @@ const char* const rowNumbers = "12345678"; // Chess board row numbers.
 const char* const promotables = "qrbn"; // Queen, Rook, Bishop, Knight.
 
 // Expected messages from the server.
-const char* const startedInMsg = "started ";
+const char* const startedInMsg = "started "; // Game started.
 const int lenStartedInMsg = 8;
-const char* const okInMsg = "ok";
-const char* const movedInMsg = "moved ";
+const char* const okInMsg = "ok"; // Valid move given by player.
+const char* const movedInMsg = "moved "; // Move made by opponent.
 const int lenMovedInMsg = 6;
-const char* const startboardInMsg = "startboard";
-const char* const endboardInMsg = "endboard";
+const char* const startboardInMsg = "startboard"; // Start of board response.
+const char* const endboardInMsg = "endboard"; // End of board response.
 
 // Other global constants.
-const char* const newLine = "\n";
 const char* const space = " ";
 const int strMatch = 0;
 const int maxBufferSize = 80;
 const int evenFactor = 2;
+const char* const readMode = "r";
+const char* const writeMode = "w";
 
 // Contains information for valid command line arguments.
 typedef struct CommandArgs {
@@ -101,9 +104,9 @@ typedef struct CommandArgs {
 
 // Contains information pertaining to the game state.
 typedef struct GameState {
-    bool isStarted;
-    bool isFinished;
-    bool isPlayerTurn;
+    bool isStarted; // Has the game been started?
+    bool isFinished; // Is the game finished?
+    bool isPlayerTurn; // Is it the player's turn?
 } GameState;
 
 // Contains information that each thread needs to access.
@@ -119,7 +122,6 @@ typedef struct ThreadArgs {
 } ThreadArgs;
 
 // Exit functions.
-
 /* exit_server_closed()
  * --------------------
  * Closes the socket file stream, prints the error message for a closed server
@@ -204,17 +206,17 @@ void check_optional_args(
             exit_invalid_cmd_arg();
         }
         cmdArgs->colourGiven = true;
-        currentArgIndex++;
-        check_has_following_arg(currentArgIndex, argc);
+        currentArgIndex++; // Look at the next arg.
+        check_has_following_arg(currentArgIndex, argc); // Is there a next arg?
 
         arg = argv[currentArgIndex];
         if (!((strcmp(arg, blackArg) == strMatch)
                     || (strcmp(arg, whiteArg) == strMatch))) {
             // The next argument is neither of "black" or "white".
             exit_invalid_cmd_arg();
-        } else if (strcmp(arg, whiteArg) == strMatch) {
+        } else if (strcmp(arg, whiteArg) == strMatch) { // "white" was given.
             cmdArgs->isWhite = true;
-        } else if (strcmp(arg, blackArg) == strMatch) {
+        } else if (strcmp(arg, blackArg) == strMatch) { // "black" was given.
             cmdArgs->isBlack = true;
         }
     } else if (strcmp(arg, versusArg) == strMatch) { // --versus argument given.
@@ -222,8 +224,8 @@ void check_optional_args(
             exit_invalid_cmd_arg();
         }
         cmdArgs->versusGiven = true;
-        currentArgIndex++;
-        check_has_following_arg(currentArgIndex, argc);
+        currentArgIndex++; // Look at the next arg.
+        check_has_following_arg(currentArgIndex, argc); // Is there a next arg?
 
         arg = argv[currentArgIndex];
         if (!((strcmp(arg, machineArg) == strMatch)
@@ -231,14 +233,17 @@ void check_optional_args(
             // The next argument is neither of "machine" or "human".
             exit_invalid_cmd_arg();
         } else if (strcmp(arg, machineArg) == strMatch) {
+            // "machine" was given.
             cmdArgs->versusMachine = true;
-        } else if (strcmp(arg, humanArg) == strMatch) {
+        } else if (strcmp(arg, humanArg) == strMatch) { // "human" was given.
             cmdArgs->versusHuman = true;
         }
     } else {
         exit_invalid_cmd_arg(); // Argument is neither --versus or --col.
     }
 
+    // Update value of pointer so that handle_cmd_args() can look at the next
+    // arg in the loop.
     *argNum = currentArgIndex;
 }
 
@@ -264,6 +269,7 @@ void handle_cmd_args(CommandArgs* cmdArgs, int argc, char** argv)
         exit_invalid_cmd_arg();
     }
 
+    // Check each argument after the program name.
     for (int i = firstCmdArgIndex; i < argc; i++) {
         char* arg = argv[i];
         if (strlen(arg) == 0) { // User gave "" as an argument.
@@ -274,9 +280,11 @@ void handle_cmd_args(CommandArgs* cmdArgs, int argc, char** argv)
         if (i == firstCmdArgIndex) {
             if ((strcmp(arg, versusArg) == strMatch)
                     || (strcmp(arg, colourArg) == strMatch)) {
+                // The port must be given before the optional arguments.
                 exit_invalid_cmd_arg();
             } else {
-                // Argument must be a port.
+                // Given that the argument isn't --versus or --col, assume
+                // that it is a port.
                 cmdArgs->port = arg;
             }
         }
@@ -327,7 +335,7 @@ int check_client_port(CommandArgs cmdArgs)
         exit_port_check_fail(cmdArgs);
     }
 
-    // Create socket.
+    // Create socket file descriptor.
     int fd = socket(AF_INET, SOCK_STREAM, 0);
     if (fd < 0) {
         // Creating the socket file descriptor failed.
@@ -362,10 +370,12 @@ void send_to_server(int fdSocket, char* message)
     // REF: https://stackoverflow.com/questions/1603916/close-a-
     // REF: file-pointer-without-closing-the-underlying-file-descriptor
     int fdSocketCopy = dup(fdSocket);
-    FILE* fpSocket = fdopen(fdSocketCopy, "w");
+    FILE* fpSocket = fdopen(fdSocketCopy, writeMode);
     if (fpSocket == NULL) {
-        exit(statusUnexpectedSysCall);
+        exit(statusUnexpectedSysCall); // File stream didn't open correctly.
     }
+
+    // Send message to the server, flush the stream and close it.
     fprintf(fpSocket, "%s\n", message);
     fflush(fpSocket);
     fclose(fpSocket);
@@ -383,22 +393,27 @@ void send_to_server(int fdSocket, char* message)
  */
 void handle_newgame_command(ThreadArgs threadInfo)
 {
-    char message[maxBufferSize];
-    strcpy(message, startOutMsg);
+    char message[maxBufferSize]; // Valid messages won't exceed 80 chars.
+    strcpy(message, startOutMsg); // Append "start " to the message.
 
     if (threadInfo.cmdArgs.versusMachine) {
+        // Append "computer " to the message.
         strcat(message, computerOutMsg);
         strcat(message, space);
     } else if (threadInfo.cmdArgs.versusHuman) {
+        // Append "human " to the message.
         strcat(message, humanArg);
         strcat(message, space);
     }
 
     if (threadInfo.cmdArgs.isWhite) {
+        // Append "white" to the message.
         strcat(message, whiteArg);
     } else if (threadInfo.cmdArgs.isBlack) {
+        // Append "black" to the message.
         strcat(message, blackArg);
     } else {
+        // Append "either" to the message.
         strcat(message, eitherOutMsg);
     }
 
@@ -445,11 +460,14 @@ void handle_print_or_resign_command(
 void handle_hint_or_possible_command(
         ThreadArgs threadInfo, const char* const message)
 {
+    // Check if the game has started if not, inform the player.
     if (!threadInfo.statusGame.isStarted) {
         fprintf(stderr, notInProgressError);
-    } else if (!threadInfo.statusGame.isPlayerTurn) {
+    } else if (!threadInfo.statusGame.isPlayerTurn) { // Check player turn.
+        // Not the player's turn, let them know.
         fprintf(stderr, notYourTurnError);
     } else {
+        // The game has started and it is the player's turn.
         send_to_server(threadInfo.fdSocket, (char*)message);
     }
 }
@@ -465,11 +483,11 @@ bool is_valid_promotion(char promotion)
 {
     for (int i = 0; i < (int)strlen(promotables); i++) {
         if (promotion == promotables[i]) {
-            return true;
+            return true; // Match detected.
         }
     }
 
-    return false;
+    return false; // No match detected.
 }
 
 /* is_valid_row()
@@ -482,11 +500,11 @@ bool is_valid_row(char row)
 {
     for (int i = 0; i < (int)strlen(rowNumbers); i++) {
         if (row == rowNumbers[i]) {
-            return true;
+            return true; // Match detected.
         }
     }
 
-    return false;
+    return false; // No match detected.
 }
 
 /* is_valid_column()
@@ -499,11 +517,11 @@ bool is_valid_column(char column)
 {
     for (int i = 0; i < (int)strlen(columnLetters); i++) {
         if (column == columnLetters[i]) {
-            return true;
+            return true; // Match detected.
         }
     }
 
-    return false;
+    return false; // No match detected.
 }
 
 /* handle_move_command()
@@ -519,8 +537,7 @@ bool is_valid_column(char column)
  */
 void handle_move_command(ThreadArgs threadInfo, char* userInput)
 {
-
-    // "move_" has already been checked to be at the start of the user input.
+    // "move " has already been checked to be at the start of the user input.
     userInput += strlen(moveInput); // Move array pointer along.
 
     // Check if the remaining part of the user input is 4 or 5 chars long.
@@ -531,6 +548,7 @@ void handle_move_command(ThreadArgs threadInfo, char* userInput)
         return;
     }
 
+    // Check the validity of the first four characters in the move command.
     for (int i = 0; i < minLenMoveCoord; i++) {
         // If i is odd, check if it is a column in the range "abcdefgh".
         if (i % evenFactor == 0) { // i is even.
@@ -544,7 +562,7 @@ void handle_move_command(ThreadArgs threadInfo, char* userInput)
                 return;
             }
         }
-        userInput++; // Move the string pointer along by 1.
+        userInput++; // Move the array pointer along by 1.
     }
 
     // If a promotion was part of the move command, check if it is promotable.
@@ -556,12 +574,13 @@ void handle_move_command(ThreadArgs threadInfo, char* userInput)
         userInput++; // Move the string pointer along by 1.
     }
 
+    // Check if it is the player's turn.
     if (!threadInfo.statusGame.isPlayerTurn) {
         fprintf(stderr, notYourTurnError);
         return;
     }
 
-    // Move string pointer back to the start of the string.
+    // Move array pointer back to the start of the string.
     userInput -= (strlen(moveInput) + lenMoveCoord);
     // This is a valid message, send it to the server.
     send_to_server(threadInfo.fdSocket, userInput);
@@ -580,6 +599,8 @@ void handle_move_command(ThreadArgs threadInfo, char* userInput)
 void* handle_user_input(void* arg)
 {
     ThreadArgs* threadInfo = (ThreadArgs*)arg;
+
+    // Repeatedly accept user input until EOF.
     while (true) {
         char* userInput = read_line(stdin);
         if (userInput == NULL) {
@@ -588,22 +609,29 @@ void* handle_user_input(void* arg)
         }
 
         if (strcmp(userInput, newgameInput) == strMatch) {
-            // Needs to be removed from this thread once server thread is made.
+            // A user input of "newgame".
             handle_newgame_command(*threadInfo);
         } else if (strcmp(userInput, printInput) == strMatch) {
+            // A user input of "print".
             handle_print_or_resign_command(*threadInfo, boardOutMsg);
         } else if (strcmp(userInput, hintInput) == strMatch) {
+            // A user input of "hint".
             handle_hint_or_possible_command(*threadInfo, hintBestOutMsg);
         } else if (strcmp(userInput, possibleInput) == strMatch) {
+            // A user input of "possible".
             handle_hint_or_possible_command(*threadInfo, hintAllOutMsg);
         } else if (strncmp(userInput, moveInput, lenMoveInput) == strMatch) {
+            // User input starts with "move ".
             handle_move_command(*threadInfo, userInput);
         } else if (strcmp(userInput, resignInput) == strMatch) {
+            // User input of "resign".
             handle_print_or_resign_command(*threadInfo, resignOutMsg);
         } else if (strcmp(userInput, quitInput) == strMatch) {
+            // User input of "quit".
             free(userInput); // Free all heap memory before exiting.
             exit(statusSuccess);
         } else {
+            // Invalid user input, does not match one of the above.
             fprintf(stderr, invalidCommandError);
         }
 
@@ -676,14 +704,14 @@ void player_turn_off(ThreadArgs* threadInfo)
  */
 void handle_started_msg(ThreadArgs* threadInfo, char* response)
 {
-    response += lenStartedInMsg; // Move buffer pointer along.
+    response += lenStartedInMsg; // Move array pointer along.
     // It is assumed that the server only sends correct messages e.g. "black"
     // or "white".
     pthread_mutex_lock(&threadInfo->lock);
     if (strcmp(response, blackArg) == strMatch) {
         threadInfo->statusGame.isPlayerTurn = false;
     } else if (strcmp(response, whiteArg) == strMatch) {
-        threadInfo->statusGame.isPlayerTurn = true;
+        threadInfo->statusGame.isPlayerTurn = true; // White plays first.
     } // Anything else is an invalid message, but this error is not reported.
 
     pthread_mutex_unlock(&threadInfo->lock);
@@ -703,28 +731,29 @@ void handle_started_msg(ThreadArgs* threadInfo, char* response)
 void* handle_server(void* arg)
 {
     ThreadArgs* threadInfo = (ThreadArgs*)arg;
-    // Consider if fdSocket needs to be dupped.
-    FILE* fpSocket = fdopen(threadInfo->fdSocket, "r");
+    FILE* fpSocket = fdopen(threadInfo->fdSocket, readMode);
 
+    // Keep listening to the server until it disconnects.
     while (true) {
         char* response = read_line(fpSocket);
-        if (response == NULL) {
+        if (response == NULL) { // Disconnection from server.
             exit_server_closed(fpSocket);
-            /*fclose(fpSocket);
-            fprintf(stderr, serverClosedError);
-            exit(statusServerClosed);*/
         }
+
         if ((strcmp(response, startboardInMsg) == strMatch)
                 || ((strcmp(response, endboardInMsg) == strMatch))) {
-            continue;
+            continue; // "startboard" and "endboard" are ignored.
         }
         printf("%s\n", response);
         fflush(stdout);
         if (strncmp(response, startedInMsg, lenStartedInMsg) == strMatch) {
+            // "started" message received from server. Update game state.
             handle_started_msg(threadInfo, response);
         } else if (strcmp(response, okInMsg) == strMatch) {
+            // "ok" message received from server. Update game state.
             player_turn_off(threadInfo);
         } else if (strncmp(response, movedInMsg, lenMovedInMsg) == strMatch) {
+            // "moved " message received from server. Update game state.
             player_turn_on(threadInfo);
         }
         free(response);
@@ -746,8 +775,8 @@ void* handle_server(void* arg)
 void build_thread_data(ThreadArgs* threadInfo, GameState gameInfo,
         CommandArgs cmdArgs, int fdSocket)
 {
-    threadInfo->statusGame = gameInfo; // Memcpy?
-    threadInfo->cmdArgs = cmdArgs; // Memcpy?
+    threadInfo->statusGame = gameInfo;
+    threadInfo->cmdArgs = cmdArgs;
     threadInfo->fdSocket = fdSocket;
     // Learned how to initialise a mutex at the link below:
     // REF: https://www.geeksforgeeks.org
@@ -774,7 +803,7 @@ int main(int argc, char** argv)
     // Create a socket and connect to the server on the specified port.
     int fdSocket = check_client_port(cmdArgs);
     struct GameState gameInfo = {0};
-    // Send startup message to server.
+
     // Print welcome message. Flush stdout.
     printf(welcomeMessage);
     fflush(stdout);
@@ -782,14 +811,18 @@ int main(int argc, char** argv)
     // Initialise ThreadArgs struct, so both threads can access this data.
     struct ThreadArgs threadInfo = {0};
     build_thread_data(&threadInfo, gameInfo, cmdArgs, fdSocket);
+    // Send a "start" message to the server with the appropriate arguments.
     handle_newgame_command(threadInfo);
 
+    // Create thread used to handle user input.
     pthread_t userInputThread;
     pthread_create(&userInputThread, NULL, handle_user_input, &threadInfo);
+    // Create thread used to handle messages from the server.
     pthread_t serverThread;
     pthread_create(&serverThread, NULL, handle_server, &threadInfo);
     pthread_join(userInputThread, NULL);
     pthread_join(serverThread, NULL);
+
     close(fdSocket);
     exit(statusSuccess);
 }
