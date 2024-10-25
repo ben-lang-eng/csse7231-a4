@@ -13,13 +13,10 @@
 // Exit codes.
 const int statusSuccess = 0;
 const int statusEngineStartFail = 6;
-const int statusEngineUnexpectedFail = 7;
 const int statusPortCheckFail = 8;
 const int statusInvalidCmdArgs = 16;
 const int statusChildStartFail = 98;
 const int unexpectedSysCall = 99;
-
-// stdout messages.
 
 // stderr messages.
 const char* const portCheckError
@@ -28,8 +25,6 @@ const char* const invalidCmdArgsError
         = "./uqchessserver [--listenOn portnumber] [--max num]\n";
 const char* const engineStartError
         = "uqchessserver: unable to start communication with chess engine\n";
-const char* const engineUnexpectedFailError
-        = "uqchessserver: chess engine exited unexpectedly\n";
 
 // Command line arguments.
 const char* const listenOnArg = "--listenOn";
@@ -39,10 +34,7 @@ const char* const maxClientsArg = "--max";
 const int limitMaxClients = 500; // Max simultaneous client connections.
 const int maxPossibleCmdArgs = 5;
 const int firstCmdArgIndex = 1;
-const char* const plusSign = "+";
-const int numPrefixPortNumArg = 1;
 const char* const portZero = "0";
-const int numCharsPortZero = 2;
 
 // Server port checking constants.
 const int limitConnectionRequests = 10;
@@ -110,8 +102,7 @@ typedef struct EngineData {
 typedef struct ServerData {
     struct CommandArgs cmdArgs;
     struct EngineData engineInfo;
-    int numClients;
-    int* fdSockets;
+    int numClients; // Number of clients currently connected.
     int fdServer;
 } ServerData;
 
@@ -121,7 +112,6 @@ typedef struct ClientData {
     // Consider adding a struct pointer to ServerData here.
     struct ServerData* serverInfo; // Information shared by all threads.
     struct StockFishGameState* sfStatusGame; // For this thread only.
-    struct EngineData* engineInfo; // Information shared by all threads.
     int fdSocket; // The socket of the client.
     // Game information for this thread only.
     bool versusComputer;
@@ -151,6 +141,8 @@ void exit_engine_start_fail(void)
  * Prints the error message when uqchessserver is unable to listen on
  * the given port. Exits with status 8.
  *
+ * cmdArgs: A struct containing information pertaining to the
+ *          command line arguments given.
  */
 void exit_port_check_fail(CommandArgs cmdArgs)
 {
@@ -424,9 +416,9 @@ void start_stockfish_child_tasks(EngineData* engineInfo)
  * Writes the given message to the Stockfish engine. Exits the program if
  * unable to write to Stockfish.
  *
- * clientinfo: A struct pointer containing information for a client handling
- *             thread. contains the game state in stockfish format, information
- *             about the stockfish engine and the client socket.
+ * engineInfo: A pointer to a struct containing information about the Stockfish
+ *             engine that this program makes use of.
+ * procId: The process id of the child process (which is running Stockfish).
  * message: The message to send to StockFish.
  */
 void write_to_stockfish(EngineData* engineInfo, pid_t procId, char* message)
@@ -545,9 +537,11 @@ void start_stockfish_engine(EngineData* engineInfo)
  * ----------------
  * Sends the given message to the client being handled by the calling thread.
  *
- * clientinfo: A struct pointer containing information for a client handling
- *             thread. contains the game state in stockfish format, information
- *             about the stockfish engine and the client socket.
+ * clientInfo: A struct pointer containing information for a client handling
+ *             thread. Contains information about the server, the game state in
+ *             stockfish format, information about the stockfish engine,
+ *             the client socket and information specific to the client
+ *             handling thread.
  * message: The message to send to the client.
  */
 void send_to_client(ClientData* clientInfo, char* message)
@@ -573,9 +567,11 @@ void send_to_client(ClientData* clientInfo, char* message)
  * Called when the client has sent an invalid command to the server.
  * Creates the string "error command" and sends it to the client.
  *
- * clientinfo: a struct pointer containing information for a client handling
- *             thread. contains the game state in stockfish format, information
- *             about the stockfish engine and the client socket.
+ * clientInfo: A struct pointer containing information for a client handling
+ *             thread. Contains information about the server, the game state in
+ *             stockfish format, information about the stockfish engine,
+ *             the client socket and information specific to the client
+ *             handling thread.
  */
 void client_sent_invalid_cmd(ClientData* clientInfo)
 {
@@ -593,9 +589,12 @@ void client_sent_invalid_cmd(ClientData* clientInfo)
  * Frees dynamically allocated memory, closes the file stream to the client
  * and exits the thread.
  *
- * clientinfo: a struct pointer containing information for a client handling
- *             thread. contains the game state in stockfish format, information
- *             about the stockfish engine and the client socket.
+ * clientInfo: A struct pointer containing information for a client handling
+ *             thread. Contains information about the server, the game state in
+ *             stockfish format, information about the stockfish engine,
+ *             the client socket and information specific to the client
+ *             handling thread.
+ * fpClient: A file stream to the client's socket.
  */
 void handle_client_disconnect(ClientData* clientInfo, FILE* fpClient)
 {
@@ -608,9 +607,11 @@ void handle_client_disconnect(ClientData* clientInfo, FILE* fpClient)
  * ----------------------------
  * Checks the start message sent by the client to the client handling thread.
  *
- * clientinfo: a struct pointer containing information for a client handling
- *             thread. contains the game state in stockfish format, information
- *             about the stockfish engine and the client socket.
+ * clientInfo: A struct pointer containing information for a client handling
+ *             thread. Contains information about the server, the game state in
+ *             stockfish format, information about the stockfish engine,
+ *             the client socket and information specific to the client
+ *             handling thread.
  * fpClient: A file stream to the client's socket.
  */
 void check_client_start_message(ClientData* clientInfo, FILE* fpClient)
@@ -671,9 +672,9 @@ void check_client_start_message(ClientData* clientInfo, FILE* fpClient)
  * Listens to the client for the start command.
  *
  * arg: Contains a ClientData struct pointer. ClientData is a struct
- * containing containing information for a client handling thread. Contains
- * the game state in Stockfish format, information about the Stockfish
- * engine and the client socket.
+ *      containing containing information for a client handling thread. Contains
+ *      the game state in Stockfish format, information about the Stockfish
+ *      engine and the client socket.
  */
 void* handle_client(void* arg)
 {
@@ -760,10 +761,12 @@ void process_connections(ServerData* serverInfo)
  *             and all threads need to access. Includes the command line
  *             arguments given, information about the Stockfish engine, the
  *             current number of active clients and the file descriptor of
- * the server socket. cmdArgs: A pointer to a struct containing information
- * pertaining to the command line arguments given. engineInfo: A pointer to
- * a struct containing information about the Stockfish engine that this
- * program makes use of. fdServer: A file descriptor of the server's socket.
+ *             the server socket.
+ * cmdArgs: A pointer to a struct containing information pertaining to the
+ *          command line arguments given.
+ * engineInfo: A pointer to a struct containing information about the Stockfish
+ *             engine that this program makes use of.
+ * fdServer: A file descriptor of the server's socket.
  */
 void build_server_data(ServerData* serverInfo, CommandArgs cmdArgs,
         EngineData engineInfo, int fdServer)
