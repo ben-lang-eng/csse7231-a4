@@ -16,7 +16,7 @@ const int statusUnexpectedSysCall = 99;
 
 // stdout messages.
 const char* const welcomeMessage
-        = "Welcome to UQChessClient - written by REDACTED\n";
+        = "Welcome to UQChessClient - written by Benjamin Lang\n";
 
 // stderror messages.
 const char* const serverClosedError
